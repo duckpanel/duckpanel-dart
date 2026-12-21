@@ -1,0 +1,13 @@
+name: duckpanel
+version: 0.1.0
+description: Duckpanel analytics for Dart applications with offline event storage, identity tracking and error capture.
+repository: https://github.com/duckpanel/duckpanel-dart
+homepage: https://github.com/duckpanel/duckpanel-dart
+topics:
+  - analytics
+  - error-reporting
+environment:
+  sdk: ^3.8.0
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.0

@@ -1,0 +1,484 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'endpoint.dart';
+import 'errors.dart';
+import 'storage.dart';
+import 'transport.dart';
+import 'ttl.dart';
+import 'validation.dart';
+import 'wire.dart';
+
+class DuckpanelOptions {
+  const DuckpanelOptions({
+    this.endpoint,
+    this.storageDirectory,
+    this.logger,
+    this.captureErrors = true,
+    String? environment,
+    this.appVersion,
+    this.platformProperties = const {},
+    this.release,
+    this.debugId,
+    this.updateId,
+    this.beforeSend,
+    this.optOutByDefault = false,
+    this.ttl,
+    this.clock,
+    this.flushAt = 50,
+    this.maxQueuedEvents = 10000,
+    this.flushInterval = const Duration(seconds: 10),
+    this.requestTimeout = const Duration(seconds: 30),
+  }) : explicitEnvironment = environment;
+
+  /// Controls automatic capture in platform integrations. Manual calls remain available.
+  final bool captureErrors;
+
+  /// Null when the integration can choose its build-specific default.
+  final String? explicitEnvironment;
+  String get environment => explicitEnvironment ?? 'production';
+
+  /// Host application version, when known.
+  final String? appVersion;
+
+  /// Automatic properties supplied by the host before caller overrides.
+  final Map<String, String> platformProperties;
+  final String? release, debugId, updateId;
+  final Map<String, dynamic>? Function(Map<String, dynamic>)? beforeSend;
+  final bool optOutByDefault;
+  final Object? ttl;
+  final DateTime Function()? clock;
+  final String? endpoint;
+  final Directory? storageDirectory;
+  final void Function(String)? logger;
+  final int flushAt, maxQueuedEvents;
+  final Duration flushInterval, requestTimeout;
+}
+
+class Duckpanel {
+  static DuckpanelClient? _instance;
+
+  /// Returns the shared client, warning if called before init.
+  static DuckpanelClient? current({void Function(String)? logger}) {
+    final client = _instance;
+    if (client == null) {
+      try {
+        (logger ?? stderr.writeln)('duckpanel: call init first');
+      } catch (_) {
+        // A failing logger must not interrupt the application.
+      }
+    }
+    return client;
+  }
+
+  static DuckpanelClient init(
+    String key, [
+    DuckpanelOptions options = const DuckpanelOptions(),
+  ]) {
+    final current = _instance;
+    if (current != null) {
+      current._log('duckpanel: already initialized');
+      return current;
+    }
+    final client = DuckpanelClient(key, options);
+    if (client.isInitialized) _instance = client;
+    return client;
+  }
+}
+
+String _uuid() {
+  final random = Random.secure();
+  final bytes = List.generate(16, (_) => random.nextInt(256));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  return [
+    for (int i = 0; i < 16; i++) ...[
+      if (const [4, 6, 8, 10].contains(i)) '-',
+      bytes[i].toRadixString(16).padLeft(2, '0'),
+    ],
+  ].join();
+}
+
+class DuckpanelClient {
+  DuckpanelClient(this._key, this._options) {
+    final base = resolveEndpoint(_options.endpoint, _log);
+    if (base == null) {
+      _closed = true;
+      return;
+    }
+    _endpoint = base;
+    _at = _clamp('flush_at', _options.flushAt, 1, 500);
+    _cap = _clamp('max_queued_events', _options.maxQueuedEvents, 100, 100000);
+    final interval = _clamp(
+      'flush_interval',
+      _options.flushInterval.inMilliseconds,
+      1000,
+      600000,
+    );
+    _storage = Storage(_options.storageDirectory, _key, _log);
+    _state = _storage.read(cap: _cap);
+    _state.anonymous ??= _uuid();
+    _state.distinct ??= _state.anonymous;
+    if (hasOptedOut()) _state.discard();
+    _defaultTtl = validTtl(_options.ttl, _now(), _log);
+    _snapshot();
+    _interval = Timer.periodic(
+      Duration(milliseconds: interval),
+      (_) => unawaited(flush()),
+    );
+    if (_state.queue.length >= _at) {
+      unawaited(flush());
+    } else if (_state.outbox.isNotEmpty) {
+      unawaited(_send());
+    }
+  }
+  String? _endpoint;
+  bool get isInitialized => _endpoint != null;
+  final String _key;
+  final DuckpanelOptions _options;
+  String get distinctId => !isInitialized ? '' : _state.distinct!;
+  String _session = _uuid();
+  int? _last;
+  int _now() => (_options.clock ?? DateTime.now)().millisecondsSinceEpoch;
+  late final Map<String, int>? _defaultTtl;
+  final _trail = <Json>[];
+  List<Json> trailSnapshot() =>
+      (jsonDecode(jsonEncode(_trail)) as List).cast<Json>();
+  bool hasOptedOut() =>
+      isInitialized && (_state.choice ?? _options.optOutByDefault);
+  bool get _inactive => _closed || hasOptedOut();
+  void optOut() {
+    if (_closed) return;
+    _retry?.cancel();
+    _state.choice = true;
+    _state.discard();
+    _trail.clear();
+    _snapshot();
+  }
+
+  void optIn() {
+    if (_closed) return;
+    _state.choice = false;
+    _trail.clear();
+    _snapshot();
+  }
+
+  void reset() {
+    if (_closed) return;
+    _state.distinct = _state.anonymous = _uuid();
+    _state.registered.clear();
+    _session = _uuid();
+    _last = null;
+    _trail.clear();
+    _snapshot();
+  }
+
+  void register(Object? properties) {
+    if (_inactive) return;
+    try {
+      final merged = {
+        ..._state.registered,
+        ...jsonDecode(jsonEncode(properties)) as Json,
+      };
+      if (!validateEvent('register', merged, _log) || _inactive) return;
+      _state.registered = merged;
+      _snapshot();
+    } catch (_) {
+      _log('duckpanel: invalid super properties');
+    }
+  }
+
+  void identify(Object? id) {
+    if (_inactive) return;
+    if (id is! String || id.isEmpty) {
+      _log('duckpanel: identify needs a user id');
+      return;
+    }
+    if (id == distinctId) return;
+    _state.distinct = id;
+    _snapshot();
+    track(r'$identify', properties: {r'$anon_distinct_id': _state.anonymous});
+  }
+
+  void setUserProperties(Object? props) => _update(r'$set', props);
+  void setOnce(Object? props) => _update(r'$set_once', props);
+  void _update(String name, Object? props) {
+    if (_inactive) return;
+    if (props is! Map) {
+      _log('duckpanel: expected properties');
+      return;
+    }
+    track(name, properties: {name: props});
+  }
+
+  void increment(Object? name, [Object? by = 1]) {
+    if (_inactive) return;
+    if (name is! String || name.isEmpty || by is! num || !by.isFinite) {
+      _log('duckpanel: invalid increment');
+      return;
+    }
+    _update(r'$add', {name: by});
+  }
+
+  static final _auto = {
+    r'$platform': Platform.operatingSystem,
+    r'$os': Platform.operatingSystem,
+    r'$os_version': Platform.operatingSystemVersion,
+    r'$locale': _locale(),
+  };
+  static String _locale() {
+    final tag = Platform.localeName
+        .split(RegExp('[.@]'))
+        .first
+        .replaceAll('_', '-');
+    return RegExp(r'^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$').hasMatch(tag) &&
+            tag != 'POSIX'
+        ? tag
+        : 'und';
+  }
+
+  final _clock = Stopwatch()..start();
+  late final int _at, _cap;
+  late final Storage _storage;
+  late final DeliveryState _state;
+  late final Timer _interval;
+  Timer? _retry;
+  Timer? _snapshotTimer;
+  Future<void> _sending = Future.value();
+  bool _closed = false;
+
+  void _log(String message) {
+    try {
+      (_options.logger ?? stderr.writeln)(message);
+    } catch (_) {}
+  }
+
+  int _clamp(String name, int value, int low, int high) {
+    final result = value.clamp(low, high);
+    if (result != value) _log('duckpanel: $name clamped to $result');
+    return result;
+  }
+
+  void track(Object? event, {Object? properties = const {}, Object? ttl}) {
+    if (_inactive) return;
+    try {
+      final caller = jsonDecode(jsonEncode(properties)) as Json;
+      _enqueue(event, caller, ttl);
+    } catch (_) {
+      _log('duckpanel: invalid event, ignored');
+    }
+  }
+
+  final _limiter = ErrorLimiter();
+
+  /// Platform hooks set [handled] to false for uncaught errors.
+  void captureError(
+    Object? error,
+    StackTrace stackTrace, {
+    Object? context,
+    bool handled = true,
+  }) {
+    if (_inactive) return;
+    try {
+      final report = <String, dynamic>{
+        r'$error_type': error.runtimeType.toString(),
+        r'$error_message': error.toString(),
+        r'$frames': parseFrames(stackTrace),
+        r'$trail': trailSnapshot(),
+        r'$handled': handled,
+        r'$fatal': false,
+        r'$repeats': 0,
+        r'$environment': _options.environment,
+        r'$release': ?_options.release,
+        r'$debug_id': ?_options.debugId,
+        r'$update_id': ?_options.updateId,
+      };
+      if (context != null) {
+        try {
+          report[r'$context'] = jsonDecode(jsonEncode(context)) as Json;
+        } catch (_) {
+          _log('duckpanel: invalid error context, ignored');
+        }
+      }
+      final hook = _options.beforeSend;
+      final edited = hook == null ? report : hook(report);
+      if (edited == null || _inactive) return;
+      _enqueue(r'$error', normalizeReport(edited), null, isError: true);
+    } catch (_) {
+      _log('duckpanel: invalid error report, ignored');
+    }
+  }
+
+  void _enqueue(
+    Object? event,
+    Json caller,
+    Object? ttl, {
+    bool isError = false,
+  }) {
+    if (_inactive) return;
+    final now = _now();
+    final session = _sessionAt(now);
+    final automatic = {
+      ..._auto,
+      ..._options.platformProperties,
+      r'$app_version': ?_options.appVersion,
+      r'$session_id': session,
+    };
+    final Json props;
+    if (isError) {
+      final repeats = _limiter.admit(fingerprint(caller), now);
+      if (repeats == null) return;
+      caller[r'$repeats'] = repeats;
+      props = fitReport(caller, automatic, _state.registered);
+    } else {
+      props = {..._state.registered, ...automatic, ...caller};
+      if (!validateEvent(event, props, _log)) return;
+    }
+    final override = (event as String).startsWith(r'$')
+        ? null
+        : validTtl(ttl, now, _log);
+    final days = [
+      for (final t in [_defaultTtl, override])
+        if (t != null) eventTtlDays(t, now),
+    ];
+    if (_inactive) return;
+    _session = session;
+    _last = now;
+    final crumb = <String, dynamic>{
+      't': now,
+      'kind': 'event',
+      'message': event,
+      if (!isError) 'data': caller,
+    };
+    if (utf8.encode(jsonEncode(crumb)).length > 2048) crumb.remove('data');
+    _trail.add(crumb);
+    if (_trail.length > 100) _trail.removeAt(0);
+    _state.queue.add(
+      wireEvent(
+        event: event,
+        time: now,
+        distinctId: distinctId,
+        props: props,
+        ttlDays: days.isEmpty ? null : days.reduce(min),
+      ),
+    );
+    _state.total++;
+    _storage.append(_state, _state.queue.last);
+    _state.trim(_cap);
+    if (_state.queue.length >= _at) {
+      unawaited(flush());
+    } else {
+      // Bound the window from the first pending event even under steady traffic.
+      _snapshotTimer ??= Timer(const Duration(milliseconds: 100), _snapshot);
+    }
+  }
+
+  void _snapshot() {
+    _snapshotTimer?.cancel();
+    _snapshotTimer = null;
+    _storage.save(_state);
+  }
+
+  String _sessionAt(int now) =>
+      _last != null && now - _last! > 1800000 ? _uuid() : _session;
+
+  /// Count a platform resume as activity, renewing an idle session.
+  void resume() {
+    if (_inactive) return;
+    final now = _now();
+    _session = _sessionAt(now);
+    _last = now;
+  }
+
+  /// Register synchronous cleanup for platform listeners on close.
+  void addCloseListener(void Function() listener) {
+    if (!_closed) _closeListeners.add(listener);
+  }
+
+  final _closeListeners = <void Function()>[];
+
+  Future<void> flush() {
+    if (_inactive) return _sending;
+    while (_state.queue.isNotEmpty) {
+      final events = _state.queue.take(_at).toList();
+      final id = _uuid();
+      final body = batchBody(
+        batchId: id,
+        events: events,
+        dropped: _state.dropped,
+      );
+      final bytes = gzip.encode(utf8.encode(body));
+      _state.outbox.add(Batch(id, bytes, events.length));
+      _state.queue.removeRange(0, events.length);
+      _state.dropped = 0;
+    }
+    _snapshot();
+    return _send();
+  }
+
+  // Serialize attempts. Recheck membership after each await because an
+  // eviction may invalidate even the batch currently on the socket.
+  bool _scheduled = false;
+  Future<void> _send() {
+    if (_scheduled) return _sending;
+    _scheduled = true;
+    return _sending = _sending.then((_) => _drain());
+  }
+
+  Future<void> _drain() async {
+    _scheduled = false;
+    _retry?.cancel();
+    for (final batch in _state.outbox.toList()) {
+      if (!_state.outbox.contains(batch) ||
+          batch.due > _clock.elapsedMilliseconds) {
+        continue;
+      }
+      final retry = await shouldRetry(
+        _endpoint!,
+        _key,
+        batch.bytes,
+        _options.requestTimeout,
+      );
+      if (!_state.outbox.contains(batch)) continue;
+      if (retry) {
+        batch.due =
+            _clock.elapsedMilliseconds +
+            backoff(batch.attempts++).inMilliseconds;
+      } else {
+        _state.outbox.remove(batch);
+        _state.total -= batch.count;
+      }
+      _snapshot();
+    }
+    if (!_closed && _state.outbox.isNotEmpty) {
+      final next = _state.outbox.map((b) => b.due).reduce(min);
+      _retry = Timer(
+        Duration(milliseconds: next - _clock.elapsedMilliseconds),
+        () => unawaited(_send()),
+      );
+    }
+  }
+
+  /// Wait for pending attempts and leave retryable work on disk.
+  Future<void> close() {
+    if (_closed) return _sending;
+    _interval.cancel();
+    _retry?.cancel();
+    final done = flush();
+    _closed = true;
+    if (identical(Duckpanel._instance, this)) Duckpanel._instance = null;
+    for (final listener in _closeListeners) {
+      try {
+        listener();
+      } catch (_) {
+        _log('duckpanel: close listener failed');
+      }
+    }
+    _closeListeners.clear();
+    return done;
+  }
+}
+
+String? endpointForTesting(DuckpanelClient client) => client._endpoint;
