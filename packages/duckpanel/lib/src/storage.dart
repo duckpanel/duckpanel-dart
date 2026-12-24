@@ -16,6 +16,7 @@ class Batch {
 class DeliveryState {
   String? anonymous, distinct;
   bool? choice;
+  double? sample;
   Json registered = {};
   void discard() {
     queue.clear();
@@ -47,6 +48,7 @@ class DeliveryState {
     'anonymous': anonymous,
     'distinct': distinct,
     'choice': choice,
+    'sample': sample,
     'registered': registered,
     'queue': queue,
     'outbox': outbox,
@@ -181,6 +183,10 @@ class Storage {
         ..choice = data['choice'] as bool?
         ..registered = (data['registered'] as Json?) ?? {}
         ..dropped = data['dropped'] as int;
+      final sample = data['sample'];
+      if (sample is num && sample >= 0 && sample < 1) {
+        state.sample = sample.toDouble();
+      }
       for (final event in data['queue'] as List) {
         if (event['event'] is! String ||
             event['time'] is! int ||

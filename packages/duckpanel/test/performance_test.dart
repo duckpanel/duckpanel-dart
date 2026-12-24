@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:duckpanel/duckpanel.dart';
@@ -12,16 +13,17 @@ void main() {
   final logs = <String>[];
   List<Json> queue() => Storage(dir, 'key', logs.add).read().queue;
 
-  setUp(() {
-    mono = 0;
-    wall = DateTime.utc(2026);
-    logs.clear();
-    dir = Directory.systemTemp.createTempSync();
+  void start({
+    double rate = 1,
+    PerformanceOptions performance = const PerformanceOptions(),
+  }) {
     client = DuckpanelClient(
       'key',
       DuckpanelOptions(
         endpoint: 'http://127.0.0.1:0',
         storageDirectory: dir,
+        performance: performance,
+        performanceSampleRate: rate,
         logger: logs.add,
         clock: () => wall,
         monotonicClock: () => mono,
@@ -34,11 +36,100 @@ void main() {
         appVersion: '1',
       ),
     );
+  }
+
+  setUp(() {
+    mono = 0;
+    wall = DateTime.utc(2026);
+    logs.clear();
+    dir = Directory.systemTemp.createTempSync();
+    start();
   });
+
   tearDown(() async {
     client.optOut();
     await client.close();
     dir.deleteSync(recursive: true);
+  });
+
+  File stateFile() => File('${dir.listSync().single.path}/state.json');
+  Json state() => jsonDecode(stateFile().readAsStringSync()) as Json;
+  Iterable<PerformanceKind> enabled() =>
+      PerformanceKind.values.where(client.measures);
+  const unsampled = [PerformanceKind.appStart, PerformanceKind.hangs];
+
+  test('switches and sampling apply independently', () async {
+    expect(enabled(), PerformanceKind.values);
+    await client.close();
+    start(performance: const PerformanceOptions(frames: false));
+    expect(
+      enabled(),
+      PerformanceKind.values.where((k) => k != PerformanceKind.frames),
+    );
+    await client.close();
+    start(rate: 0);
+    expect(enabled(), unsampled);
+    await client.close();
+    start(
+      rate: 0,
+      performance: const PerformanceOptions(appStart: false, hangs: false),
+    );
+    expect(enabled(), isEmpty);
+    expect(logs, isEmpty);
+  });
+
+  test('invalid rates warn and use the corrected rate', () async {
+    for (final rate in [1.5, -1.0, double.nan, double.infinity]) {
+      await client.close();
+      logs.clear();
+      start(rate: rate);
+      expect(logs.single, contains('performanceSampleRate'));
+      expect(enabled(), rate == -1 ? unsampled : PerformanceKind.values);
+    }
+  });
+
+  test('sample survives restart, reset and opt out', () async {
+    final sample = state()['sample'];
+    expect(sample, inClosedOpenRange(0, 1));
+    await client.close();
+    expect(enabled(), isEmpty);
+    start();
+    expect(state()['sample'], sample);
+    client.reset();
+    expect(state()['sample'], sample);
+    client.optOut();
+    expect(enabled(), isEmpty);
+    expect(state()['sample'], sample);
+    await client.close();
+    start();
+    expect(enabled(), isEmpty);
+    expect(state()['sample'], sample);
+    client.optIn();
+    expect(enabled(), PerformanceKind.values);
+  });
+
+  test('stored draw must be strictly below the rate', () async {
+    await client.close();
+    stateFile().writeAsStringSync(jsonEncode(state()..['sample'] = 0.5));
+    start(rate: 0.5);
+    expect(enabled(), unsampled);
+    await client.close();
+    start(rate: 0.51);
+    expect(enabled(), PerformanceKind.values);
+  });
+
+  test('missing or invalid sample is replaced without losing state', () async {
+    final id = client.distinctId;
+    for (final bad in [null, '0.4', -0.1, 1, 2]) {
+      await client.close();
+      final data = state()..remove('sample');
+      if (bad != null) data['sample'] = bad;
+      stateFile().writeAsStringSync(jsonEncode(data));
+      start();
+      expect(client.distinctId, id);
+      expect(state()['sample'], inClosedOpenRange(0, 1));
+      expect(logs, isEmpty);
+    }
   });
 
   test(

@@ -11,12 +11,29 @@ import 'ttl.dart';
 import 'validation.dart';
 import 'wire.dart';
 
+/// Automatic measurements for platform integrations.
+enum PerformanceKind { appStart, screenLoad, hangs, frames, network }
+
+class PerformanceOptions {
+  const PerformanceOptions({
+    this.appStart = true,
+    this.screenLoad = true,
+    this.hangs = true,
+    this.frames = true,
+    this.network = true,
+  });
+
+  final bool appStart, screenLoad, hangs, frames, network;
+}
+
 class DuckpanelOptions {
   const DuckpanelOptions({
     this.endpoint,
     this.storageDirectory,
     this.logger,
     this.captureErrors = true,
+    this.performance = const PerformanceOptions(),
+    this.performanceSampleRate = 1,
     String? environment,
     this.appVersion,
     this.platformProperties = const {},
@@ -36,6 +53,10 @@ class DuckpanelOptions {
 
   /// Controls automatic capture in platform integrations. Manual calls remain available.
   final bool captureErrors;
+  final PerformanceOptions performance;
+
+  /// Fraction of installs measuring screen loads, frames and network calls.
+  final double performanceSampleRate;
 
   /// Null when the integration can choose its build-specific default.
   final String? explicitEnvironment;
@@ -121,8 +142,15 @@ class DuckpanelClient {
       1000,
       600000,
     );
+    final rate = _options.performanceSampleRate;
+    final effectiveRate = rate.isFinite ? rate.clamp(0.0, 1.0) : 1.0;
+    if (rate != effectiveRate) {
+      _log('duckpanel: performanceSampleRate adjusted to $effectiveRate');
+    }
     _storage = Storage(_options.storageDirectory, _key, _log);
     _state = _storage.read(cap: _cap);
+    final sample = _state.sample ??= Random().nextDouble();
+    _sampled = sample < effectiveRate;
     _state.anonymous ??= _uuid();
     _state.distinct ??= _state.anonymous;
     if (hasOptedOut()) _state.discard();
@@ -153,6 +181,25 @@ class DuckpanelClient {
   bool hasOptedOut() =>
       isInitialized && (_state.choice ?? _options.optOutByDefault);
   bool get _inactive => _closed || hasOptedOut();
+  late final bool _sampled;
+
+  /// Whether platform integrations should collect this measurement.
+  bool measures(PerformanceKind kind) {
+    try {
+      if (_inactive) return false;
+      final options = _options.performance;
+      return switch (kind) {
+        PerformanceKind.appStart => options.appStart,
+        PerformanceKind.screenLoad => _sampled && options.screenLoad,
+        PerformanceKind.hangs => options.hangs,
+        PerformanceKind.frames => _sampled && options.frames,
+        PerformanceKind.network => _sampled && options.network,
+      };
+    } catch (_) {
+      return false;
+    }
+  }
+
   void optOut() {
     if (_closed) return;
     _retry?.cancel();
