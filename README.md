@@ -103,6 +103,39 @@ The shorter of the init and event lifetimes wins, so the search event above
 still has a two-day lifetime with that default. A lifetime can only shorten
 project retention.
 
+## Custom timings
+
+Use the same name to start and finish a timer. The SDK records elapsed
+milliseconds and any properties you pass to `timeEnd`.
+
+```dart
+client.time('checkout');
+try {
+  await checkout();
+} finally {
+  client.timeEnd('checkout', properties: {'items': 3});
+}
+```
+
+## Screens
+
+Call `screen` when the visible screen changes. Error reports include the
+current name as `$screen_name`. For path-based routes, `routeName` removes
+queries and fragments and masks ID-like segments.
+
+```dart
+client.screen('Checkout');
+client.screen(routeName('/orders/42?tab=details')); // /orders/*
+```
+
+## Performance options
+
+The Dart core measures nothing automatically. For platform integrations,
+set `DuckpanelOptions.performance` to a `PerformanceOptions` instance to
+control `appStart`, `screenLoad`, `hangs`, `frames` and `network`. All five
+default to true. Set `performanceSampleRate` from 0 to 1 (default 1) to
+sample automatic measurements. Custom timings are independent of sampling.
+
 ## Error capture
 
 The Dart core is a device client. The server profile’s `$server` fallback for
@@ -121,7 +154,7 @@ try {
 
 ## Conformance
 
-The Dart core meets duckpanel contract 1.2. See the [report](docs/conformance/contract-1.2.txt)
+The Dart core meets Duckpanel contract 1.3. See the [report](docs/conformance/contract-1.3.txt)
 for platform skips. Run the core and Flutter checks with Flutter 3.50 or later installed.
 
 ```sh

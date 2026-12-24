@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Measure custom durations with `time` and `timeEnd`.
+- Set the current screen with `screen` and normalise paths with `routeName`.
+  Error reports include `$screen_name` when known and `$mechanism` set to
+  `exception`. Stack frames use zero-based columns and omit unknown columns.
+- `track` now refuses `$timing`, `$app_start`, `$screen_load`, `$web_vitals`,
+  `$hang`, `$frame_stats` and `$network_stats` alongside `$error`.
+- Added `PerformanceOptions`, `performanceSampleRate` and a test clock
+  (`monotonicClock`) to the Dart core.
+
 ## 0.1.0 (2026-12-21)
 
 - The Dart core meets Duckpanel contract 1.2. Both packages use the hosted

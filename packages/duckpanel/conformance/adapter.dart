@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:duckpanel/duckpanel.dart';
 
+import 'package:duckpanel/src/client.dart' show runDueForTesting;
 import 'package:duckpanel/src/endpoint.dart';
 import 'package:duckpanel/src/ttl.dart';
 
@@ -12,7 +13,7 @@ Future<void> main() async {
       'hello': {
         'sdk': sdkName,
         'version': sdkVersion,
-        'contract': '1.2',
+        'contract': '1.3',
         'capabilities': [
           'gzip',
           'storage',
@@ -50,10 +51,27 @@ Future<void> main() async {
 void send(Map<String, Object?> message) => stdout.writeln(jsonEncode(message));
 void warn(String message) => send({'warning': message});
 
+var now = 0.0;
+
 DuckpanelOptions options(Map<String, dynamic> args) {
   final env = Platform.environment;
   const defaults = DuckpanelOptions();
+  final performance = args['performance'] as Map<String, dynamic>? ?? {};
+  final rate = args['performance_sample_rate'];
   return DuckpanelOptions(
+    monotonicClock: () => now,
+    performance: PerformanceOptions(
+      appStart: performance['app_start'] ?? true,
+      screenLoad: performance['screen_load'] ?? true,
+      hangs: performance['hangs'] ?? true,
+      frames: performance['frames'] ?? true,
+      network: performance['network'] ?? true,
+    ),
+    performanceSampleRate: !args.containsKey('performance_sample_rate')
+        ? defaults.performanceSampleRate
+        : rate is num
+        ? rate.toDouble()
+        : double.nan,
     endpoint: args['endpoint'],
     storageDirectory: Directory(env['DUCKPANEL_CONFORMANCE_STATE_DIR']!),
     logger: warn,
@@ -92,8 +110,23 @@ Future<Object?> execute(Map<String, dynamic> command) async {
   if (cmd == 'ttl_days') {
     return ttlDays(Map<String, int>.from(command['ttl']), command['time_ms']);
   }
+  if (cmd == 'route_name') return routeName(command['route']);
   final client = Duckpanel.current(logger: warn);
   switch (cmd) {
+    case 'clock':
+      now += command['advance_ms'] as num;
+      if (client != null) runDueForTesting(client);
+    case 'screen':
+      client?.screen(command['name']);
+    case 'route':
+      client?.screen(routeName(command['path']));
+    case 'time':
+      client?.time(command['name']);
+    case 'time_end':
+      client?.timeEnd(
+        command['name'],
+        properties: command.containsKey('props') ? props : const {},
+      );
     case 'track':
       client?.track(
         command['event'],
@@ -124,9 +157,11 @@ Future<Object?> execute(Map<String, dynamic> command) async {
       client?.captureError(
         command['message'],
         StackTrace.current,
+        handled: command['unhandled'] != true,
         context: command['context'],
       );
     case 'background':
+      await client?.background();
     case 'flush':
       await client?.flush();
     case 'close':
