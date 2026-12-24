@@ -9,15 +9,19 @@ import 'package:test/test.dart';
 
 void main() {
   final tag = File('../../CONTRACT_VERSION').readAsStringSync().trim();
-  final fixtures = '../../.cache/sdk-contract-$tag/fixtures';
+  final contract =
+      Platform.environment['DUCKPANEL_CONTRACT'] ??
+      '../../.cache/sdk-contract-$tag';
+  final fixtures = '$contract/fixtures';
   final requests = Directory(
     '$fixtures/requests',
   ).listSync().whereType<File>().where((f) => f.path.endsWith('.json'));
   test('request fixtures present', () => expect(requests, isNotEmpty));
   for (final file in requests) {
     test(file.uri.pathSegments.last, () {
-      final body = jsonDecode(file.readAsStringSync());
-      expect(batchPath('test'), body.remove('_url'));
+      final body = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+      expect(batchPath('test'), body['_url']);
+      body.removeWhere((key, _) => key.startsWith('_'));
       final events = [
         for (final e in body['events'])
           wireEvent(
