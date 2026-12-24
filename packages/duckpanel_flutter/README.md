@@ -67,6 +67,10 @@ duckpanel: invalid endpoint; expected an http(s) base URL without query or fragm
   handlers. Set `captureErrors: false` to skip installing both hooks.
   The environment defaults to `development` in debug builds and `production`
   otherwise. Set `environment` to override it.
+- The SDK sends the error message exactly as `toString()` returns it. To
+  scrub it, set `beforeSend` in `DuckpanelOptions`, edit
+  `report[r'$error_message']` in it and return the report, or return null
+  to drop the report.
 
 The client stores pending events in the application support directory by
 default. When the app is hidden, paused or detached, it saves synchronously

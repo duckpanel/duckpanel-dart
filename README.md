@@ -152,6 +152,11 @@ try {
 }
 ```
 
+The SDK sends the error message exactly as `error.toString()` returns it.
+To scrub it, set `beforeSend` in `DuckpanelOptions`, edit
+`report[r'$error_message']` in it and return the report, or return null to
+drop the report.
+
 ## Conformance
 
 The Dart core meets Duckpanel contract 1.3. See the [report](docs/conformance/contract-1.3.txt)
