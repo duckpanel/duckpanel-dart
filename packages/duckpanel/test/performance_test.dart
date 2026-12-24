@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:duckpanel/duckpanel.dart';
+import 'package:duckpanel/src/client.dart'
+    show runDueForTesting, sessionForTesting, summaryTimerActiveForTesting;
 import 'package:duckpanel/src/storage.dart';
 import 'package:test/test.dart';
 
@@ -14,13 +16,15 @@ void main() {
   List<Json> queue() => Storage(dir, 'key', logs.add).read().queue;
 
   void start({
+    String endpoint = 'http://127.0.0.1:0',
     double rate = 1,
     PerformanceOptions performance = const PerformanceOptions(),
   }) {
     client = DuckpanelClient(
       'key',
       DuckpanelOptions(
-        endpoint: 'http://127.0.0.1:0',
+        endpoint: endpoint,
+        flushAt: 100,
         storageDirectory: dir,
         performance: performance,
         performanceSampleRate: rate,
@@ -245,5 +249,175 @@ void main() {
     closed.time('a');
     closed.timeEnd('a');
     expect(logs.single, contains('invalid endpoint'));
+  });
+  void finish() {
+    mono += 60000;
+    runDueForTesting(client);
+  }
+
+  test('one shared minute from first value, filtered summary properties', () {
+    client.register({'plan': 'pro'});
+    mono = 123;
+    client.recordFrame(16.5);
+    client.screen('cart');
+    client.recordFrame(4.5);
+    client.recordCall('/a', 'get', 5);
+    client.recordCall('/a', 'GET', 11, status: 404);
+    client.recordCall('/a', 'get', 11, status: 503);
+    mono += 59999;
+    runDueForTesting(client);
+    expect(queue(), isEmpty);
+    expect(summaryTimerActiveForTesting(client), isTrue);
+    mono++;
+    runDueForTesting(client);
+    expect(summaryTimerActiveForTesting(client), isFalse);
+    final events = queue();
+    expect(events.map((e) => e['event']), [
+      r'$frame_stats',
+      r'$frame_stats',
+      r'$network_stats',
+    ]);
+    final common = {
+      r'$platform': Platform.operatingSystem,
+      r'$os': Platform.operatingSystem,
+      r'$os_version': Platform.operatingSystemVersion,
+      r'$app_version': '1',
+      r'$device_model': 'M',
+    };
+    expect(events.first['props'], {
+      ...common,
+      r'$scene': 'unknown',
+      r'$buckets': List.filled(16, 0)..[3] = 1,
+    });
+    expect(events[1]['props'], {
+      ...common,
+      r'$scene': 'cart',
+      r'$buckets': List.filled(16, 0)..[1] = 1,
+    });
+    expect(events.last['props'], {
+      ...common,
+      r'$endpoint': '/a',
+      r'$method': 'GET',
+      r'$failed': 2,
+      r'$buckets': List.filled(16, 0)
+        ..[0] = 1
+        ..[1] = 2,
+    });
+  });
+
+  test('first scenes and pairs keep their names after overflow', () {
+    for (var i = 0; i < 51; i++) {
+      if (i < 11) {
+        client.screen('s$i');
+        client.recordFrame(1);
+      }
+      client.recordCall('/$i', 'post', 1);
+    }
+    client.screen('s0');
+    client.recordFrame(1);
+    client.recordCall('/0', 'POST', 1);
+    finish();
+    final props = queue().map((e) => e['props']).toList();
+    expect(props.take(11).map((p) => p[r'$scene']), [
+      for (var i = 0; i < 10; i++) 's$i',
+      'other',
+    ]);
+    expect(props.skip(11).map((p) => p[r'$endpoint']), [
+      for (var i = 0; i < 50; i++) '/$i',
+      'other',
+    ]);
+    expect(props.last[r'$method'], 'OTHER');
+    expect(props.first[r'$buckets'][0], 2);
+    expect(props[11][r'$buckets'][0], 2);
+  });
+
+  test(
+    'invalid values warn without opening a window, reset keeps valid values',
+    () {
+      for (final ms in [-1.0, double.nan, double.infinity]) {
+        client.recordFrame(ms);
+        client.recordCall('/', 'get', ms);
+      }
+      expect(logs, hasLength(6));
+      expect(summaryTimerActiveForTesting(client), isFalse);
+      client.recordFrame(1);
+      client.reset();
+      finish();
+      expect(queue().single['props'][r'$buckets'][0], 1);
+    },
+  );
+
+  test(
+    'opt out discards the window and disabled kinds never open one',
+    () async {
+      void record() {
+        client.recordFrame(1);
+        client.recordCall('/', 'get', 1);
+      }
+
+      record();
+      client.optOut();
+      record();
+      expect(summaryTimerActiveForTesting(client), isFalse);
+      client.optIn();
+      finish();
+      expect(queue(), isEmpty);
+      await client.close();
+      start(
+        performance: const PerformanceOptions(frames: false, network: false),
+      );
+      record();
+      expect(summaryTimerActiveForTesting(client), isFalse);
+      await client.close();
+      start(rate: 0);
+      record();
+      finish();
+      expect(queue(), isEmpty);
+    },
+  );
+
+  test('summary leaves session activity untouched', () {
+    final initial = sessionForTesting(client);
+    expect(initial.$2, isNull);
+    client.recordFrame(1);
+    finish();
+    expect(sessionForTesting(client), initial);
+    client.track('first');
+    final active = sessionForTesting(client);
+    expect(active.$2, wall.millisecondsSinceEpoch);
+    for (final minutes in [29, 2]) {
+      wall = wall.add(Duration(minutes: minutes));
+      client.recordFrame(1);
+      finish();
+      expect(sessionForTesting(client), active);
+    }
+    client.track('next');
+    expect(queue().last['props'][r'$session_id'], isNot(active.$1));
+  });
+
+  test('background and close send early summaries and cancel timers', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final batches = <dynamic>[];
+    server.listen((request) async {
+      batches.add(
+        jsonDecode(
+          await utf8.decoder.bind(gzip.decoder.bind(request)).join(),
+        )['events'],
+      );
+      request.response.statusCode = 204;
+      await request.response.close();
+    });
+    await client.close();
+    start(endpoint: 'http://127.0.0.1:${server.port}');
+    client.recordFrame(1);
+    await client.background();
+    expect(summaryTimerActiveForTesting(client), isFalse);
+    expect(batches.single.single['event'], r'$frame_stats');
+    client.recordCall('/', 'get', 5);
+    await client.close();
+    expect(summaryTimerActiveForTesting(client), isFalse);
+    expect(batches, hasLength(2));
+    expect(batches.last.single['event'], r'$network_stats');
   });
 }

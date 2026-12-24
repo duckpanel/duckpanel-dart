@@ -6,6 +6,7 @@ import 'dart:math';
 import 'endpoint.dart';
 import 'errors.dart';
 import 'storage.dart';
+import 'summaries.dart';
 import 'transport.dart';
 import 'ttl.dart';
 import 'validation.dart';
@@ -204,6 +205,7 @@ class DuckpanelClient {
     if (_closed) return;
     _retry?.cancel();
     _timers.clear();
+    _endWindow(discard: true);
     _state.choice = true;
     _state.discard();
     _trail.clear();
@@ -410,6 +412,100 @@ class DuckpanelClient {
       }, caller: jsonDecode(jsonEncode(properties)) as Json);
     } catch (_) {
       _log('duckpanel: invalid timing, ignored');
+    }
+  }
+
+  Summaries? _window;
+  Timer? _windowTimer;
+  static const _minute = Duration(minutes: 1);
+
+  /// Record a frame duration in milliseconds for platform integrations.
+  void recordFrame(double ms) {
+    if (!measures(PerformanceKind.frames)) return;
+    try {
+      final value = ms.round();
+      if (value < 0) throw ArgumentError();
+      _currentWindow().frame(_screen ?? 'unknown', value);
+    } catch (_) {
+      _log('duckpanel: invalid frame measurement, ignored');
+    }
+  }
+
+  /// Record a named request and its duration in milliseconds for platform integrations.
+  void recordCall(String endpoint, String method, double ms, {int? status}) {
+    if (!measures(PerformanceKind.network)) return;
+    try {
+      final value = ms.round();
+      if (value < 0) throw ArgumentError();
+      _currentWindow().call(endpoint, method, value, status);
+    } catch (_) {
+      _log('duckpanel: invalid call measurement, ignored');
+    }
+  }
+
+  Summaries _currentWindow() {
+    final now = _monotonicNow();
+    final window = _window;
+    if (window != null) {
+      if (now - window.start < _minute.inMilliseconds) return window;
+      _endWindow();
+    }
+    if (_inactive || !now.isFinite) throw StateError('Cannot open window');
+    _windowTimer = Timer(_minute, _runDue);
+    return _window = Summaries(now);
+  }
+
+  void _runDue() {
+    final window = _window;
+    if (window == null) return;
+    try {
+      final remaining =
+          _minute.inMilliseconds - (_monotonicNow() - window.start);
+      if (remaining <= 0) {
+        _endWindow();
+      } else {
+        _windowTimer?.cancel();
+        _windowTimer = Timer(Duration(milliseconds: remaining.ceil()), _runDue);
+      }
+    } catch (_) {
+      _endWindow(discard: true);
+      _log('duckpanel: invalid summary clock, window dropped');
+    }
+  }
+
+  void _endWindow({bool discard = false}) {
+    _windowTimer?.cancel();
+    _windowTimer = null;
+    final window = _window;
+    _window = null;
+    if (discard || window == null) return;
+    try {
+      window.frames.forEach((scene, buckets) {
+        _queuePerformance(r'$frame_stats', {
+          r'$scene': scene,
+          r'$buckets': buckets,
+        }, summary: true);
+      });
+      window.calls.forEach((key, stats) {
+        _queuePerformance(r'$network_stats', {
+          r'$endpoint': key.$1,
+          r'$method': key.$2,
+          r'$buckets': stats.buckets,
+          r'$failed': stats.failed,
+        }, summary: true);
+      });
+    } catch (_) {
+      _log('duckpanel: could not queue summaries');
+    }
+  }
+
+  /// End the current window and flush for platform integrations going into the background.
+  Future<void> background() async {
+    try {
+      _endWindow();
+      await flush();
+    } catch (_) {
+      _log('duckpanel: background flush failed');
     }
   }
 
@@ -646,6 +742,7 @@ class DuckpanelClient {
     if (_closed) return _sending;
     _timers.clear();
     _interval.cancel();
+    _endWindow();
     _retry?.cancel();
     final done = flush();
     _closed = true;
@@ -663,3 +760,9 @@ class DuckpanelClient {
 }
 
 String? endpointForTesting(DuckpanelClient client) => client._endpoint;
+
+void runDueForTesting(DuckpanelClient client) => client._runDue();
+bool summaryTimerActiveForTesting(DuckpanelClient client) =>
+    client._windowTimer?.isActive ?? false;
+(String, int?) sessionForTesting(DuckpanelClient client) =>
+    (client._session, client._last);
