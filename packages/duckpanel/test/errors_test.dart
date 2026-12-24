@@ -45,6 +45,76 @@ void main() {
     });
   }
 
+  test('reports and beforeSend see the current screen', () {
+    final seen = <Object?>[];
+    start(
+      hook: (report) {
+        seen.add(report[r'$screen_name']);
+        return report;
+      },
+    );
+    client.captureError('first', StackTrace.empty);
+    expect(queue().single['props'], isNot(contains(r'$screen_name')));
+    client.track('open');
+    client.screen('Order 8841');
+    client.captureError('second', StackTrace.empty);
+    final props = queue().last['props'];
+    expect(props[r'$screen_name'], 'Order 8841');
+    expect(props[r'$trail'].last, {
+      't': time,
+      'kind': 'screen',
+      'message': 'Order 8841',
+    });
+    expect(props[r'$trail'][1]['kind'], 'event');
+    client.screen(routeName('/orders/8841?tab=2'));
+    client.captureError('third', StackTrace.empty);
+    final routed = queue().last['props'];
+    expect(routed[r'$screen_name'], '/orders/*');
+    expect(routed[r'$trail'].last['message'], '/orders/*');
+    expect(seen, [null, 'Order 8841', '/orders/*']);
+  });
+
+  test('screen names are limited to 200 code points', () {
+    start();
+    logs.clear();
+    client.screen('x' * 300);
+    expect(logs.single, startsWith('duckpanel: '));
+    expect(client.trailSnapshot().single['message'], 'x' * 200);
+    client.screen('🦆' * 200);
+    expect(logs, hasLength(1));
+    client.screen('');
+    client.screen(42);
+    expect(logs, hasLength(3));
+    expect(logs, everyElement(startsWith('duckpanel: ')));
+    expect(client.trailSnapshot(), hasLength(2));
+    client.captureError('error', StackTrace.empty);
+    expect(queue().single['props'][r'$screen_name'], '🦆' * 200);
+  });
+
+  test(
+    'screen survives reset and consent changes without opted-out crumbs',
+    () {
+      start();
+      client.screen('A');
+      client.reset();
+      client.captureError('one', StackTrace.empty);
+      expect(queue().last['props'][r'$screen_name'], 'A');
+      client.optOut();
+      client.optIn();
+      client.captureError('two', StackTrace.empty);
+      expect(queue().last['props'][r'$screen_name'], 'A');
+      client.optOut();
+      logs.clear();
+      client.screen('B');
+      client.screen('');
+      expect(logs.single, startsWith('duckpanel: '));
+      expect(client.trailSnapshot(), isEmpty);
+      client.optIn();
+      client.captureError('three', StackTrace.empty);
+      expect(queue().last['props'][r'$screen_name'], 'B');
+    },
+  );
+
   test(
     'handled and unhandled exceptions include the mechanism before sending',
     () {

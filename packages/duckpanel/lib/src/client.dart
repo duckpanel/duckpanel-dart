@@ -261,6 +261,40 @@ class DuckpanelClient {
     return result;
   }
 
+  String? _screen;
+
+  /// Sets the current screen. The name is sent as given, so keep IDs out.
+  /// Use `routeName` for path-based routes.
+  void screen(Object? name) {
+    if (_closed) return;
+    try {
+      if (name is! String || name.isEmpty) {
+        _log('duckpanel: invalid screen name, ignored');
+        return;
+      }
+      final value = String.fromCharCodes(name.runes.take(200));
+      if (value.length < name.length) {
+        _log('duckpanel: screen name cut to 200 characters');
+      }
+      _screen = value;
+      if (!_inactive) _crumb(_now(), 'screen', value);
+    } catch (_) {
+      _log('duckpanel: failed to record screen');
+    }
+  }
+
+  void _crumb(int now, String kind, String message, [Json? data]) {
+    final crumb = <String, dynamic>{
+      't': now,
+      'kind': kind,
+      'message': message,
+      'data': ?data,
+    };
+    if (utf8.encode(jsonEncode(crumb)).length > 2048) crumb.remove('data');
+    _trail.add(crumb);
+    if (_trail.length > 100) _trail.removeAt(0);
+  }
+
   void track(Object? event, {Object? properties = const {}, Object? ttl}) {
     if (_inactive) return;
     try {
@@ -292,6 +326,7 @@ class DuckpanelClient {
         r'$error_message': error.toString(),
         r'$frames': parseFrames(stackTrace),
         r'$trail': trailSnapshot(),
+        r'$screen_name': ?_screen,
         r'$handled': handled,
         r'$mechanism': 'exception',
         r'$fatal': false,
@@ -352,15 +387,7 @@ class DuckpanelClient {
     if (_inactive) return;
     _session = session;
     _last = now;
-    final crumb = <String, dynamic>{
-      't': now,
-      'kind': 'event',
-      'message': event,
-      if (!isError) 'data': caller,
-    };
-    if (utf8.encode(jsonEncode(crumb)).length > 2048) crumb.remove('data');
-    _trail.add(crumb);
-    if (_trail.length > 100) _trail.removeAt(0);
+    _crumb(now, 'event', event, isError ? null : caller);
     _state.queue.add(
       wireEvent(
         event: event,
