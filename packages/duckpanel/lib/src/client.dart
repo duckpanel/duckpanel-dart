@@ -27,6 +27,7 @@ class DuckpanelOptions {
     this.optOutByDefault = false,
     this.ttl,
     this.clock,
+    this.monotonicClock,
     this.flushAt = 50,
     this.maxQueuedEvents = 10000,
     this.flushInterval = const Duration(seconds: 10),
@@ -50,6 +51,9 @@ class DuckpanelOptions {
   final bool optOutByDefault;
   final Object? ttl;
   final DateTime Function()? clock;
+
+  /// Monotonic time in milliseconds, for tests.
+  final double Function()? monotonicClock;
   final String? endpoint;
   final Directory? storageDirectory;
   final void Function(String)? logger;
@@ -152,6 +156,7 @@ class DuckpanelClient {
   void optOut() {
     if (_closed) return;
     _retry?.cancel();
+    _timers.clear();
     _state.choice = true;
     _state.discard();
     _trail.clear();
@@ -310,6 +315,92 @@ class DuckpanelClient {
     }
   }
 
+  final _timers = <String, double>{};
+  double _monotonicNow() =>
+      _options.monotonicClock?.call() ?? _clock.elapsedMicroseconds / 1000;
+
+  /// Starts or restarts a named timer. Up to 100 timers can run at once.
+  void time(Object? name) {
+    if (_inactive) return;
+    try {
+      if (name is! String ||
+          name.isEmpty ||
+          name.runes.take(256).length > 255) {
+        _log('duckpanel: timer name must contain 1 to 255 characters');
+        return;
+      }
+      if (_timers.containsKey(name)) {
+        _log('duckpanel: timer already running, restarting');
+      } else if (_timers.length >= 100) {
+        _log('duckpanel: already running 100 timers, ignored');
+        return;
+      }
+      final start = _monotonicNow();
+      if (!_inactive) _timers[name] = start;
+    } catch (_) {
+      _log('duckpanel: failed to start timer');
+    }
+  }
+
+  /// Stops a timer and records its duration in milliseconds, up to 24 hours.
+  /// Property names starting with a dollar sign are reserved.
+  void timeEnd(Object? name, {Object? properties = const {}}) {
+    if (_inactive) return;
+    try {
+      final start = name is String ? _timers.remove(name) : null;
+      if (start == null) {
+        _log('duckpanel: timer not running, ignored');
+        return;
+      }
+      final ms = (_monotonicNow() - start).round();
+      if (ms < 0 || ms > 86400000) {
+        _log('duckpanel: timer duration outside 0 to 24 hours, ignored');
+        return;
+      }
+      _queuePerformance(r'$timing', {
+        r'$name': name,
+        r'$duration_ms': ms,
+      }, caller: jsonDecode(jsonEncode(properties)) as Json);
+    } catch (_) {
+      _log('duckpanel: invalid timing, ignored');
+    }
+  }
+
+  void _queuePerformance(
+    String event,
+    Json fields, {
+    Json caller = const {},
+    bool summary = false,
+  }) {
+    if (_inactive) return;
+    if (caller.keys.any((key) => key.startsWith(r'$'))) {
+      _log('duckpanel: reserved performance property, event dropped');
+      return;
+    }
+    final now = _now();
+    final session = summary ? null : _sessionAt(now);
+    final props = <String, dynamic>{
+      for (final key in const [
+        r'$platform',
+        r'$os',
+        r'$os_version',
+        r'$app_version',
+        r'$device_model',
+      ])
+        key: ?(_options.platformProperties[key] ?? _auto[key]),
+      r'$app_version': ?_options.appVersion,
+      r'$session_id': ?session,
+      ...caller,
+      ...fields,
+    };
+    if (!validateEvent(event, props, _log) || _inactive) return;
+    if (session != null) {
+      _session = session;
+      _last = now;
+    }
+    _deliver(event, now, props);
+  }
+
   final _limiter = ErrorLimiter();
 
   /// Platform hooks set [handled] to false for uncaught errors.
@@ -380,14 +471,23 @@ class DuckpanelClient {
     final override = (event as String).startsWith(r'$')
         ? null
         : validTtl(ttl, now, _log);
-    final days = [
-      for (final t in [_defaultTtl, override])
-        if (t != null) eventTtlDays(t, now),
-    ];
     if (_inactive) return;
     _session = session;
     _last = now;
     _crumb(now, 'event', event, isError ? null : caller);
+    _deliver(event, now, props, override);
+  }
+
+  void _deliver(
+    String event,
+    int now,
+    Json props, [
+    Map<String, int>? override,
+  ]) {
+    final days = [
+      for (final t in [_defaultTtl, override])
+        if (t != null) eventTtlDays(t, now),
+    ];
     _state.queue.add(
       wireEvent(
         event: event,
@@ -497,6 +597,7 @@ class DuckpanelClient {
   /// Wait for pending attempts and leave retryable work on disk.
   Future<void> close() {
     if (_closed) return _sending;
+    _timers.clear();
     _interval.cancel();
     _retry?.cancel();
     final done = flush();
