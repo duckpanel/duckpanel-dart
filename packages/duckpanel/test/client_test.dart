@@ -543,6 +543,44 @@ void main() {
     expect(b['distinct_id'], a['distinct_id']);
     expect(b['props'][r'$session_id'], isNot(a['props'][r'$session_id']));
   });
+  test('track refuses SDK reports and performance events', () async {
+    final c = start(clock: () => DateTime.utc(2026));
+    const performance = [
+      r'$timing',
+      r'$app_start',
+      r'$screen_load',
+      r'$web_vitals',
+      r'$hang',
+      r'$frame_stats',
+      r'$network_stats',
+    ];
+    c.track(r'$error');
+    for (final name in performance) {
+      c.track(name);
+    }
+    c
+      ..track('valid')
+      ..identify('abc')
+      ..setUserProperties({'a': 1})
+      ..setOnce({'b': 2})
+      ..increment('x')
+      ..captureError(Exception('failure'), StackTrace.current);
+    expect(warnings, [
+      "duckpanel: \$error is the SDK's own report name, ignored",
+      for (final name in performance)
+        "duckpanel: $name is the SDK's own event name, ignored",
+    ]);
+    await c.close();
+    expect(bodies.single['events'].map((e) => e['event']), [
+      'valid',
+      r'$identify',
+      r'$set',
+      r'$set_once',
+      r'$add',
+      r'$error',
+    ]);
+  });
+
   test('identity, updates, reset and trail', () async {
     final c = start();
     final id = c.distinctId;

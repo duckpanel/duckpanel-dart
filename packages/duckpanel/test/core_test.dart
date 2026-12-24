@@ -69,7 +69,9 @@ void main() {
     }
 
     check(true, name: '😀' * 255);
-    for (final name in ['', 42, r'$error', '😀' * 256]) {
+    check(true, name: r'$timing');
+    check(true, name: r'$error');
+    for (final name in ['', 42, '😀' * 256]) {
       check(false, name: name);
     }
     final merged = {for (var i = 0; i < 255; i++) '$i': i};

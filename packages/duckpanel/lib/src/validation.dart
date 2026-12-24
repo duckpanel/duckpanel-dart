@@ -1,15 +1,22 @@
 import 'dart:convert';
 
+const reservedEvents = {
+  r'$error',
+  r'$timing',
+  r'$app_start',
+  r'$screen_load',
+  r'$web_vitals',
+  r'$hang',
+  r'$frame_stats',
+  r'$network_stats',
+};
+
 /// Called by track after merging automatic, super, session and caller properties.
 bool validateEvent(
   Object? name,
   Map<String, Object?> props,
   void Function(String) logger,
 ) {
-  if (name == r'$error') {
-    logger("duckpanel: \$error is the SDK's own report name, ignored");
-    return false;
-  }
   final reason = _invalidReason(name, props);
   if (reason == null) return true;
   logger('duckpanel: $reason; event dropped');

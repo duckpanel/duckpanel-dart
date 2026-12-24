@@ -264,6 +264,11 @@ class DuckpanelClient {
   void track(Object? event, {Object? properties = const {}, Object? ttl}) {
     if (_inactive) return;
     try {
+      if (event is String && reservedEvents.contains(event)) {
+        final kind = event == r'$error' ? 'report' : 'event';
+        _log("duckpanel: $event is the SDK's own $kind name, ignored");
+        return;
+      }
       final caller = jsonDecode(jsonEncode(properties)) as Json;
       _enqueue(event, caller, ttl);
     } catch (_) {
