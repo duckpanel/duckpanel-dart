@@ -293,6 +293,7 @@ class DuckpanelClient {
         r'$frames': parseFrames(stackTrace),
         r'$trail': trailSnapshot(),
         r'$handled': handled,
+        r'$mechanism': 'exception',
         r'$fatal': false,
         r'$repeats': 0,
         r'$environment': _options.environment,

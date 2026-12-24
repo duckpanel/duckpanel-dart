@@ -45,6 +45,58 @@ void main() {
     });
   }
 
+  test(
+    'handled and unhandled exceptions include the mechanism before sending',
+    () {
+      final seen = <Object?>[];
+      start(
+        hook: (report) {
+          seen.add(report[r'$mechanism']);
+          return report;
+        },
+      );
+      client.captureError('one', StackTrace.empty);
+      client.captureError('two', StackTrace.empty, handled: false);
+      expect(seen, ['exception', 'exception']);
+      expect(queue().map((e) => e['props'][r'$mechanism']), [
+        'exception',
+        'exception',
+      ]);
+    },
+  );
+
+  test('runtime frames use one-based lines and zero-based UTF-16 columns', () {
+    start();
+    client.captureError('🦆', StackTrace.current);
+    final lines = File('test/errors_test.dart').readAsLinesSync();
+    final index = lines.indexWhere(
+      (line) => line.contains('StackTrace.current'),
+    );
+    final frame = queue().single['props'][r'$frames'].first;
+    expect(frame['line'], index + 1);
+    expect(frame['column'], lines[index].indexOf('current'));
+  });
+
+  for (final position in ['5', '5:0']) {
+    test('omits unknown column for $position', () {
+      final stack = StackTrace.fromString(
+        '#0      main (file:///a.dart:$position)',
+      );
+      final frame = parseFrames(stack).single;
+      expect(frame['line'], 5);
+      expect(frame, isNot(contains('column')));
+    });
+  }
+
+  test('keeps frames without source positions', () {
+    final stack = StackTrace.fromString('#0      f (dart:async/zone.dart)');
+    expect(parseFrames(stack).single, {
+      'function': 'f',
+      'file': 'dart:async/zone.dart',
+      'in_app': false,
+    });
+  });
+
   test('platform capture marks the report unhandled before beforeSend', () {
     bool? handled;
     start(

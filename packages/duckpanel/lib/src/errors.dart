@@ -43,7 +43,7 @@ String _cut(String value, [int limit = 1024]) {
   return utf8.decoder.convert(bytes, 0, end);
 }
 
-final _frame = RegExp(r'^#\d+\s+(.+?)\s+\((.+?):(\d+)(?::(\d+))?\)$');
+final _frame = RegExp(r'^#\d+\s+(.+?)\s+\((.+?)(?::(\d+)(?::(\d+))?)?\)$');
 List<Json> parseFrames(StackTrace stack) {
   final result = <Json>[];
   for (final line in const LineSplitter().convert(stack.toString())) {
@@ -54,8 +54,8 @@ List<Json> parseFrames(StackTrace stack) {
     result.add({
       'function': _cut(m[1]!),
       'file': _cut(file),
-      'line': int.parse(m[3]!),
-      if (column != null) 'column': column > 0 ? column - 1 : 0,
+      if (m[3] != null) 'line': int.parse(m[3]!),
+      if (column != null && column > 0) 'column': column - 1,
       'in_app':
           !file.startsWith('dart:') && !file.startsWith('package:flutter/'),
     });
