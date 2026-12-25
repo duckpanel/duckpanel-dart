@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:duckpanel/duckpanel.dart';
@@ -83,15 +84,55 @@ void main() {
     },
   );
 
-  test('short, slow and drifting clicks do not qualify', () {
+  test('short and slow bursts do not qualify', () {
     start();
     clicks(count: 2);
     advance();
     clicks(gap: 1200);
     advance();
+    expect(events(), isEmpty);
+  });
+
+  test('clicks exactly 30 px from the first qualify on either axis', () {
+    start();
     clicks(count: 1);
+    advance(200);
     clicks(count: 1, x: 430);
+    advance(200);
+    clicks(count: 1, y: 330);
+    advance();
+    final event = events().single;
+    expect(event[r'$kind'], 'rage_click');
+    expect(event[r'$count'], 3);
+  });
+
+  test('a third click 31 px from the first starts a new burst', () {
+    start();
+    clicks(count: 1);
+    advance(200);
+    clicks(count: 1, x: 430);
+    advance(200);
     clicks(count: 1, x: 431);
+    advance();
+    expect(events(), isEmpty);
+  });
+
+  test('close cancels the pending burst timer without emitting', () async {
+    start();
+    final timers = <Timer>[];
+    runZoned(
+      () => clicks(),
+      zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, callback) {
+          final timer = parent.createTimer(zone, duration, callback);
+          timers.add(timer);
+          return timer;
+        },
+      ),
+    );
+    expect(timers.single.isActive, isTrue);
+    await client.close();
+    expect(timers.single.isActive, isFalse);
     advance();
     expect(events(), isEmpty);
   });
