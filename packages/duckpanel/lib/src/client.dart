@@ -173,6 +173,7 @@ class DuckpanelClient {
   final DuckpanelOptions _options;
   String get distinctId => !isInitialized ? '' : _state.distinct!;
   String _session = _uuid();
+  String? _markedSession;
   int? _last;
   int _now() => (_options.clock ?? DateTime.now)().millisecondsSinceEpoch;
   late final Map<String, int>? _defaultTtl;
@@ -229,13 +230,20 @@ class DuckpanelClient {
     _snapshot();
   }
 
+  Json _callerProperties(Object? properties) {
+    final props = jsonDecode(jsonEncode(properties)) as Json;
+    final count = props.length;
+    props.removeWhere((key, _) => reservedProperties.contains(key));
+    if (props.length != count) {
+      _log('duckpanel: reserved properties ignored');
+    }
+    return props;
+  }
+
   void register(Object? properties) {
     if (_inactive) return;
     try {
-      final merged = {
-        ..._state.registered,
-        ...jsonDecode(jsonEncode(properties)) as Json,
-      };
+      final merged = {..._state.registered, ..._callerProperties(properties)};
       if (!validateEvent('register', merged, _log) || _inactive) return;
       _state.registered = merged;
       _snapshot();
@@ -357,7 +365,7 @@ class DuckpanelClient {
         _log("duckpanel: $event is the SDK's own $kind name, ignored");
         return;
       }
-      final caller = jsonDecode(jsonEncode(properties)) as Json;
+      final caller = _callerProperties(properties);
       _enqueue(event, caller, ttl);
     } catch (_) {
       _log('duckpanel: invalid event, ignored');
@@ -533,6 +541,7 @@ class DuckpanelClient {
         key: ?(_options.platformProperties[key] ?? _auto[key]),
       r'$app_version': ?_options.appVersion,
       r'$session_id': ?session,
+      if (session != null && session != _markedSession) r'$session_start': true,
       ...caller,
       ...fields,
     };
@@ -600,6 +609,7 @@ class DuckpanelClient {
       ..._options.platformProperties,
       r'$app_version': ?_options.appVersion,
       r'$session_id': session,
+      if (session != _markedSession) r'$session_start': true,
     };
     final Json props;
     if (isError) {
@@ -640,6 +650,7 @@ class DuckpanelClient {
         ttlDays: days.isEmpty ? null : days.reduce(min),
       ),
     );
+    if (props[r'$session_start'] == true) _markedSession = _session;
     _state.total++;
     _storage.append(_state, _state.queue.last);
     _state.trim(_cap);

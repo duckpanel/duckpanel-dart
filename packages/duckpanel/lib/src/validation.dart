@@ -1,5 +1,16 @@
 import 'dart:convert';
 
+const reservedProperties = {
+  r'$session_start',
+  r'$groups',
+  r'$referrer_host',
+  r'$utm_source',
+  r'$utm_medium',
+  r'$utm_campaign',
+  r'$utm_term',
+  r'$utm_content',
+};
+
 const reservedEvents = {
   r'$error',
   r'$timing',

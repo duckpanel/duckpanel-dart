@@ -87,6 +87,7 @@ void main() {
     dir.deleteSync(recursive: true);
   });
   DuckpanelClient start({
+    Map<String, dynamic>? Function(Map<String, dynamic>)? beforeSend,
     int at = 50,
     bool out = false,
     Object? ttl,
@@ -101,6 +102,7 @@ void main() {
         endpoint: 'http://${server.address.address}:${server.port}///',
         storageDirectory: dir,
         logger: warnings.add,
+        beforeSend: beforeSend,
         flushAt: at,
         optOutByDefault: out,
         ttl: ttl,
@@ -529,6 +531,56 @@ void main() {
     expect(warnings, [startsWith('duckpanel: ')]);
     expect(bodies.last['events'].single['event'], 'new');
   });
+  test('refused events leave the session mark for the next event', () async {
+    final c = start(beforeSend: (_) => null)
+      ..track('')
+      ..captureError('ignored', StackTrace.current)
+      ..track('first')
+      ..track('second');
+    await c.flush();
+    final events = bodies.single['events'] as List;
+    expect(events.map((e) => e['event']), ['first', 'second']);
+    expect(events.first['props'][r'$session_start'], true);
+    expect(events.last['props'], isNot(contains(r'$session_start')));
+  });
+
+  test('the session mark counts towards the property limit', () async {
+    final props = {for (var i = 0; i < 250; i++) '$i': i};
+    final c = start()
+      ..track('too many', properties: props)
+      ..track('first')
+      ..track('fits', properties: props);
+    await c.flush();
+    final events = bodies.single['events'] as List;
+    expect(events.map((e) => e['event']), ['first', 'fits']);
+    expect(events.first['props'][r'$session_start'], true);
+  });
+
+  test('reserved properties warn once per call and keep other keys', () async {
+    const reserved = {
+      r'$session_start': false,
+      r'$groups': 'x',
+      r'$referrer_host': 'x',
+      r'$utm_source': 'x',
+      r'$utm_medium': 'x',
+      r'$utm_campaign': 'x',
+      r'$utm_term': 'x',
+      r'$utm_content': 'x',
+    };
+    final c = start()
+      ..register({...reserved, 'saved': 1})
+      ..track('first')
+      ..track('second', properties: {...reserved, 'local': 2});
+    await c.flush();
+    expect(warnings, hasLength(2));
+    final events = bodies.single['events'];
+    expect(events.first['props'][r'$session_start'], true);
+    final props = events.last['props'] as Map;
+    expect(props.keys, isNot(anyElement(isIn(reserved.keys))));
+    expect(props['saved'], 1);
+    expect(props['local'], 2);
+  });
+
   test('merged limit includes automatic and session fields', () async {
     final c = start();
     c.track('large', properties: {for (var i = 0; i < 255; i++) '$i': i});
@@ -541,6 +593,7 @@ void main() {
     await (start()..track('b')).close();
     final a = bodies.first['events'][0], b = bodies.last['events'][0];
     expect(b['distinct_id'], a['distinct_id']);
+    expect(b['props'][r'$session_start'], true);
     expect(b['props'][r'$session_id'], isNot(a['props'][r'$session_id']));
   });
   test('track refuses SDK reports and performance events', () async {
@@ -612,6 +665,7 @@ void main() {
     expect(p['p'], 1);
     expect(e[3]['props'][r'$add'], {'x': 1});
     expect(e[4]['props'], isNot(contains('p')));
+    expect(e[4]['props'][r'$session_start'], true);
     expect(e[4]['props'][r'$session_id'], isNot(p[r'$session_id']));
   });
   test('consent persists and clears work and trails', () async {
@@ -668,6 +722,7 @@ void main() {
     final s = e.map((v) => v['props'][r'$session_id']).toList();
     expect(s[0], s[1]);
     expect(s[2], isNot(s[1]));
+    expect(e[2]['props'][r'$session_start'], true);
   });
   test('in-flight failure cannot retry across consent change', () async {
     final release = Completer<int>();

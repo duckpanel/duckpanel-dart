@@ -158,6 +158,7 @@ void main() {
         r'$app_version': '1',
         r'$device_model': 'M',
         r'$session_id': isNotEmpty,
+        r'$session_start': true,
       });
       expect(client.trailSnapshot(), isEmpty);
       expect(logs, isEmpty);
@@ -414,6 +415,7 @@ void main() {
     await client.background();
     expect(summaryTimerActiveForTesting(client), isFalse);
     expect(batches.single.single['event'], r'$frame_stats');
+    expect(batches.single.single['props'], isNot(contains(r'$session_start')));
     client.recordCall('/', 'get', 5);
     await client.close();
     expect(summaryTimerActiveForTesting(client), isFalse);
