@@ -8,6 +8,10 @@ import 'package:flutter/widgets.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'src/frustration.dart';
+
+export 'src/frustration.dart' show DuckpanelNoFrustration;
+
 export 'package:duckpanel/duckpanel.dart' show duckpanelDefaultEndpoint;
 
 abstract final class DuckpanelFlutter {
@@ -49,6 +53,8 @@ abstract final class DuckpanelFlutter {
         optOutByDefault: options.optOutByDefault,
         ttl: options.ttl,
         clock: options.clock,
+        frustration: options.frustration,
+        monotonicClock: options.monotonicClock,
         flushAt: options.flushAt,
         maxQueuedEvents: options.maxQueuedEvents,
         flushInterval: options.flushInterval,
@@ -56,6 +62,7 @@ abstract final class DuckpanelFlutter {
       ),
     );
     if (client.isInitialized && _listener == null) {
+      if (options.frustration) listenForClicks(client);
       if (options.captureErrors) _installErrorHandlers(client);
       _listener = AppLifecycleListener(
         onStateChange: (state) {

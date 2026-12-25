@@ -77,3 +77,40 @@ default. When the app is hidden, paused or detached, it saves synchronously
 and starts a flush without waiting for the network. Resuming after more
 than 30 idle minutes starts a new session. Await `client.close()` when
 finished to remove the lifecycle listener and restore the error handlers.
+
+The default release is `version (buildNumber)` when both are available.
+Use `client.group('company', 'acme')` to attach a company to subsequent
+events through `$groups`. Call `client.group('company', null)` to forget it.
+
+## Rage clicks
+
+Three or more single-pointer taps within 30 logical pixels of the first,
+each at most a second apart, send one `$frustration` event after a second
+of inactivity. It includes `$kind` (`rage_click`), the tap count, target,
+position in thousandths of the view and current screen when known.
+Drags, multi-touch and editable text are excluded. Wrap sensitive content
+in `DuckpanelNoFrustration(child: ...)` to exclude a subtree or set
+`frustration: false` in `DuckpanelOptions` to disable detection.
+
+Starting at the deepest hit widget, Duckpanel looks for the nearest
+widget with a `ValueKey<String>` or a known tap control. It falls back to
+the deepest hit widget. The target uses the widget type alone unless its
+string key starts with an ASCII letter and contains only ASCII letters,
+underscores and hyphens, up to 40 characters total. Digits are excluded.
+For example, `ValueKey('checkout_button')` gives
+`ElevatedButton#checkout_button`. Use fixed names and keep personal data
+out of keys. Text, labels and field values are never read for the target.
+Release builds with `--obfuscate` show short generated type names.
+Give important controls plain keys so their names remain readable.
+
+## Contract 1.3 capabilities
+
+| Capability | Support | Evidence or scope |
+|---|---|---|
+| session_start | Yes | Core conformance |
+| release_on_events | Yes | Core conformance |
+| screen_on_events | Yes | Core conformance |
+| groups | Yes | Core conformance |
+| rage_click | Yes | Implemented and verified by core and widget tests only. No conformance adapter declares it. |
+| dead_click | Cannot | Mobile |
+| web_source | N/A | Mobile |

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Mark each session’s first event with `$session_start`.
+- Include available `$release`, `$update_id` and non-production `$environment` on every event and the current `$screen_name` on ordinary events.
+- Manage `$groups` with `group()`.
+- Refuse `$group_set` and `$frustration` in `track`. Both `track` and `register` drop `$session_start`, `$groups`, `$referrer_host` and `$utm_*` with a warning.
+- Add core rage click detection with `recordClick` and the `frustration` option.
+- Flutter defaults the release to `version (buildNumber)` and detects rage clicks automatically. Wrap excluded subtrees in `DuckpanelNoFrustration`.
+
 ## 0.1.0 (2026-12-21)
 
 - The Dart core meets Duckpanel contract 1.2. Both packages use the hosted

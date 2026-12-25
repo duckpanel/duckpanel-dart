@@ -77,6 +77,12 @@ client.setUserProperties({'plan': 'basic'});
 client.reset(); // On sign-out
 ```
 
+## Event properties
+
+- The first event of each session carries `$session_start`.
+- Every event includes available `$release` and `$update_id` fields and a non-production `$environment` when applicable.
+- Ordinary events include the current `$screen_name` when known.
+
 ## Groups
 
 `client.group('company', 'acme', properties: {'plan': 'pro'})` remembers the
