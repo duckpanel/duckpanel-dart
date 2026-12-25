@@ -623,6 +623,7 @@ class DuckpanelClient {
       ..._options.platformProperties,
       r'$app_version': ?_options.appVersion,
       if (!isError) ..._releaseProperties,
+      if (!isError) r'$screen_name': ?_screen,
       r'$session_id': session,
       if (session != _markedSession) r'$session_start': true,
     };

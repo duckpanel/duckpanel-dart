@@ -537,6 +537,40 @@ void main() {
     expect(warnings, [startsWith('duckpanel: ')]);
     expect(bodies.last['events'].single['event'], 'new');
   });
+  test('ordinary events capture the current screen when queued', () async {
+    const key = r'$screen_name';
+    final c = start()
+      ..track('open')
+      ..screen('Shop')
+      ..track('browse')
+      ..screen('Cart')
+      ..identify('user')
+      ..setUserProperties({'plan': 'basic'})
+      ..setOnce({'source': 'shop'})
+      ..increment('visits')
+      ..time('load')
+      ..timeEnd('load')
+      ..track('override', properties: {key: 'Custom'})
+      ..reset()
+      ..track('guest');
+    await c.flush();
+    final events = bodies.single['events'] as List;
+    final props = {for (final e in events) e['event']: e['props'] as Map};
+    expect(props['open']!, isNot(contains(key)));
+    expect(props[r'$timing']!, isNot(contains(key)));
+    expect(props['browse']![key], 'Shop');
+    expect(props['override']![key], 'Custom');
+    for (final name in [
+      r'$identify',
+      r'$set',
+      r'$set_once',
+      r'$add',
+      'guest',
+    ]) {
+      expect(props[name]![key], 'Cart', reason: name);
+    }
+  });
+
   for (final environment in ['staging', 'production']) {
     test(
       'release fields on ordinary and performance events in $environment',
