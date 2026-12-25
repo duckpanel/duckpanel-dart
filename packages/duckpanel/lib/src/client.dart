@@ -33,6 +33,7 @@ class DuckpanelOptions {
     this.storageDirectory,
     this.logger,
     this.captureErrors = true,
+    this.frustration = true,
     this.performance = const PerformanceOptions(),
     this.performanceSampleRate = 1,
     String? environment,
@@ -54,6 +55,10 @@ class DuckpanelOptions {
 
   /// Controls automatic capture in platform integrations. Manual calls remain available.
   final bool captureErrors;
+
+  /// Whether platform integrations report rage clicks, independent of performance sampling.
+  final bool frustration;
+
   final PerformanceOptions performance;
 
   /// Fraction of installs measuring screen loads, frames and network calls.
@@ -205,6 +210,7 @@ class DuckpanelClient {
   void optOut() {
     if (_closed) return;
     _retry?.cancel();
+    _discardBurst();
     _timers.clear();
     _endWindow(discard: true);
     _state.choice = true;
@@ -511,6 +517,105 @@ class DuckpanelClient {
     if (_inactive || !now.isFinite) throw StateError('Cannot open window');
     _windowTimer = Timer(_minute, _runDue);
     return _window = Summaries(now);
+  }
+
+  Timer? _burstTimer;
+  late ({double x, double y, double width, double height, String target})
+  _first;
+  late double _lastClick;
+  int _clicks = 0;
+  String? _rageSession;
+  int _rageCount = 0;
+  final _lastRage = <String, double>{};
+
+  /// Records a click for platform integrations. Coordinates and viewport
+  /// [width] and [height] are in logical pixels. Supply only a structural
+  /// description in [target], never text content or user input.
+  void recordClick({
+    required double x,
+    required double y,
+    required double width,
+    required double height,
+    required String target,
+  }) {
+    if (_inactive ||
+        !_options.frustration ||
+        !x.isFinite ||
+        !y.isFinite ||
+        !width.isFinite ||
+        !height.isFinite ||
+        width <= 0 ||
+        height <= 0 ||
+        target.isEmpty) {
+      return;
+    }
+    final now = _monotonicNow();
+    if (_clicks > 0) {
+      final dx = x - _first.x;
+      final dy = y - _first.y;
+      if (now - _lastClick > 1000 || dx * dx + dy * dy > 30 * 30) {
+        _endBurst(now);
+      }
+    }
+    if (_clicks == 0) {
+      _first = (
+        x: x,
+        y: y,
+        width: width,
+        height: height,
+        target: String.fromCharCodes(target.runes.take(120)),
+      );
+    }
+    _lastClick = now;
+    _clicks = min(50, _clicks + 1);
+    if (_clicks == 3) {
+      _burstTimer = Timer(const Duration(seconds: 1), _checkBurst);
+    }
+  }
+
+  void _discardBurst() {
+    _burstTimer?.cancel();
+    _burstTimer = null;
+    _clicks = 0;
+  }
+
+  void _checkBurst() {
+    if (_clicks == 0) return;
+    final now = _monotonicNow();
+    final remaining = 1000 - (now - _lastClick);
+    if (remaining <= 0) {
+      _endBurst(now);
+    } else if (_clicks >= 3) {
+      _burstTimer?.cancel();
+      _burstTimer = Timer(
+        Duration(milliseconds: remaining.ceil()),
+        _checkBurst,
+      );
+    }
+  }
+
+  void _endBurst(double now) {
+    final count = _clicks;
+    _discardBurst();
+    if (count < 3 || _inactive) return;
+    _lastRage.removeWhere((_, time) => now - time >= 5000);
+    if (_lastRage.containsKey(_first.target)) return;
+    if (_rageSession != _sessionAt(_now())) _rageCount = 0;
+    if (_rageCount >= 10) return;
+
+    int position(double value, double size) =>
+        (value / size * 1000).clamp(0, 1000).round();
+    _queuePerformance(r'$frustration', {
+      r'$kind': 'rage_click',
+      r'$target': _first.target,
+      r'$x': position(_first.x, _first.width),
+      r'$y': position(_first.y, _first.height),
+      r'$count': count,
+      r'$screen_name': ?_screen,
+    });
+    _rageSession = _session;
+    _rageCount++;
+    _lastRage[_first.target] = now;
   }
 
   void _runDue() {
@@ -820,6 +925,7 @@ class DuckpanelClient {
   /// Wait for pending attempts and leave retryable work on disk.
   Future<void> close() {
     if (_closed) return _sending;
+    _discardBurst();
     _timers.clear();
     _interval.cancel();
     _endWindow();
@@ -841,7 +947,11 @@ class DuckpanelClient {
 
 String? endpointForTesting(DuckpanelClient client) => client._endpoint;
 
-void runDueForTesting(DuckpanelClient client) => client._runDue();
+void runDueForTesting(DuckpanelClient client) {
+  client._runDue();
+  client._checkBurst();
+}
+
 bool summaryTimerActiveForTesting(DuckpanelClient client) =>
     client._windowTimer?.isActive ?? false;
 (String, int?) sessionForTesting(DuckpanelClient client) =>
