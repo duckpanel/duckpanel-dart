@@ -17,6 +17,7 @@ class DeliveryState {
   String? anonymous, distinct;
   bool? choice;
   double? sample;
+  Map<String, String> groups = {};
   Json registered = {};
   void discard() {
     queue.clear();
@@ -49,6 +50,7 @@ class DeliveryState {
     'distinct': distinct,
     'choice': choice,
     'sample': sample,
+    'groups': groups,
     'registered': registered,
     'queue': queue,
     'outbox': outbox,
@@ -183,6 +185,10 @@ class Storage {
         ..choice = data['choice'] as bool?
         ..registered = (data['registered'] as Json?) ?? {}
         ..dropped = data['dropped'] as int;
+      final groups = data['groups'];
+      if (groups is Json && groups.values.every((id) => id is String)) {
+        state.groups = Map<String, String>.from(groups);
+      }
       final sample = data['sample'];
       if (sample is num && sample >= 0 && sample < 1) {
         state.sample = sample.toDouble();

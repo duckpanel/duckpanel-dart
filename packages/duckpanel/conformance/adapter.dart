@@ -24,6 +24,7 @@ Future<void> main() async {
           'session_start',
           'release_on_events',
           'screen_on_events',
+          'groups',
         ],
         'skips': {
           'C-PLAT-1': 'Device metadata requires the platform shell.',
@@ -119,6 +120,12 @@ Future<Object?> execute(Map<String, dynamic> command) async {
     case 'clock':
       now += command['advance_ms'] as num;
       if (client != null) runDueForTesting(client);
+    case 'group':
+      client?.group(
+        command['type'],
+        command['group_id'],
+        properties: command.containsKey('props') ? command['props'] : null,
+      );
     case 'screen':
       client?.screen(command['name']);
     case 'route':

@@ -12,6 +12,7 @@ const reservedProperties = {
 };
 
 const reservedEvents = {
+  r'$group_set',
   r'$error',
   r'$timing',
   r'$app_start',

@@ -224,10 +224,56 @@ class DuckpanelClient {
     if (_closed) return;
     _state.distinct = _state.anonymous = _uuid();
     _state.registered.clear();
+    _state.groups.clear();
     _session = _uuid();
     _last = null;
     _trail.clear();
     _snapshot();
+  }
+
+  /// Remembers an account for subsequent events, or forgets it when [id]
+  /// is null. Supply [properties] to update the account's properties too.
+  void group(Object? type, Object? id, {Object? properties}) {
+    if (_inactive) return;
+    if (type is! String || !RegExp(r'^[a-z0-9_]{1,40}$').hasMatch(type)) {
+      _log('duckpanel: invalid group type, ignored');
+      return;
+    }
+    if (id == null) {
+      _state.groups.remove(type);
+      _snapshot();
+      return;
+    }
+    if (id is! String ||
+        id.isEmpty ||
+        id.runes.length > 255 ||
+        (!_state.groups.containsKey(type) && _state.groups.length >= 5)) {
+      _log('duckpanel: invalid group id or too many groups, ignored');
+      return;
+    }
+    if (properties == null) {
+      _state.groups[type] = id;
+      _snapshot();
+      return;
+    }
+    if (properties is! Map) {
+      _log('duckpanel: expected group properties to be an object, ignored');
+      return;
+    }
+    try {
+      _enqueue(
+        r'$group_set',
+        {
+          r'$group_type': type,
+          r'$group_id': id,
+          r'$set': jsonDecode(jsonEncode(properties)) as Json,
+        },
+        null,
+        updatedGroups: {..._state.groups, type: id},
+      );
+    } catch (_) {
+      _log('duckpanel: invalid group properties, ignored');
+    }
   }
 
   Json _callerProperties(Object? properties) {
@@ -614,13 +660,16 @@ class DuckpanelClient {
     Json caller,
     Object? ttl, {
     bool isError = false,
+    Map<String, String>? updatedGroups,
   }) {
     if (_inactive) return;
     final now = _now();
     final session = _sessionAt(now);
+    final groups = updatedGroups ?? _state.groups;
     final automatic = {
       ..._auto,
       ..._options.platformProperties,
+      if (groups.isNotEmpty) r'$groups': {...groups},
       r'$app_version': ?_options.appVersion,
       if (!isError) ..._releaseProperties,
       if (!isError) r'$screen_name': ?_screen,
@@ -641,6 +690,10 @@ class DuckpanelClient {
         ? null
         : validTtl(ttl, now, _log);
     if (_inactive) return;
+    if (updatedGroups != null) {
+      _state.groups = updatedGroups;
+      _snapshot();
+    }
     _session = session;
     _last = now;
     _crumb(now, 'event', event, isError ? null : caller);

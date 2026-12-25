@@ -537,6 +537,111 @@ void main() {
     expect(warnings, [startsWith('duckpanel: ')]);
     expect(bodies.last['events'].single['event'], 'new');
   });
+
+  test('groups follow ordinary events across restarts until reset', () async {
+    const company = {'company': 'acme'};
+    final c = start()
+      ..track('before')
+      ..screen('Shop')
+      ..group('company', 'acme', properties: {'plan': 'pro'})
+      ..group('team', 't1')
+      ..track('both')
+      ..time('load')
+      ..timeEnd('load')
+      ..group('team', null, properties: {'ignored': true});
+    await c.close();
+    final next = start()
+      ..track('after')
+      ..captureError('failure', StackTrace.current)
+      ..reset()
+      ..track('reset');
+    await next.flush();
+    final events = bodies.expand((b) => b['events'] as List).toList();
+    expect(events.map((e) => e['event']), [
+      'before',
+      r'$group_set',
+      'both',
+      r'$timing',
+      'after',
+      r'$error',
+      'reset',
+    ]);
+    final props = events.map((e) => e['props'] as Map).toList();
+    for (final i in [0, 3, 6]) {
+      expect(props[i], isNot(contains(r'$groups')));
+    }
+    expect(props[1][r'$group_type'], 'company');
+    expect(props[1][r'$group_id'], 'acme');
+    expect(props[1][r'$set'], {'plan': 'pro'});
+    expect(props[1][r'$screen_name'], 'Shop');
+    expect(props[2][r'$groups'], {...company, 'team': 't1'});
+    for (final i in [1, 4, 5]) {
+      expect(props[i][r'$groups'], company);
+    }
+  });
+
+  test(
+    'group limits and reserved event warn without changing accounts',
+    () async {
+      final c = start();
+      void reject(String type, String id, [Object props = const {}]) {
+        final before = warnings.length;
+        c.group(type, id, properties: props);
+        expect(warnings.length, greaterThan(before));
+      }
+
+      reject('Company', 'acme');
+      final groups = {'a': '😀' * 255, 'b': '2', 'c': '3', 'd': '4', 'e': '5'};
+      groups.forEach(c.group);
+      reject('a', '');
+      reject('a', '😀' * 256);
+      reject('sixth', '6');
+      reject('a', 'new', []);
+      reject('a', 'new', {'large': 'x' * 8192});
+      warnings.clear();
+      c.track(r'$group_set');
+      expect(warnings, isNotEmpty);
+      c.track('unchanged');
+      await c.flush();
+      final event = bodies.single['events'].single;
+      expect(event['event'], 'unchanged');
+      expect(event['props'][r'$groups'], groups);
+    },
+  );
+
+  test('opt-out keeps groups and ignores changes', () async {
+    final c = start()
+      ..group('team', 't1')
+      ..optOut()
+      ..group('team', 't2', properties: {})
+      ..optIn()
+      ..track('back');
+    await c.flush();
+    expect(bodies.single['events'].single['props'][r'$groups'], {'team': 't1'});
+  });
+
+  test('missing or malformed groups preserve saved identity', () async {
+    final c = start();
+    final id = c.distinctId;
+    await c.close();
+    for (final value in [
+      null,
+      [],
+      {'team': 't1', 'company': 42},
+    ]) {
+      final state = snapshot()..remove('groups');
+      if (value != null) state['groups'] = value;
+      manifest().writeAsStringSync(jsonEncode(state));
+      final next = start()..track('after');
+      expect(next.distinctId, id);
+      await next.close();
+      expect(
+        bodies.last['events'].single['props'],
+        isNot(contains(r'$groups')),
+      );
+    }
+  });
+
   test('ordinary events capture the current screen when queued', () async {
     const key = r'$screen_name';
     final c = start()

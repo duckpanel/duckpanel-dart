@@ -77,6 +77,16 @@ client.setUserProperties({'plan': 'basic'});
 client.reset(); // On sign-out
 ```
 
+## Groups
+
+`client.group('company', 'acme', properties: {'plan': 'pro'})` remembers the
+account across launches and updates its properties. Omit `properties` to
+just associate the account with subsequent ordinary events and errors.
+
+You can remember up to five types. Use 1–40 lowercase ASCII letters, digits
+or underscores for the type and 1–255 Unicode characters for the ID.
+`client.group('company', null)` forgets one type. `client.reset()` forgets all.
+
 ## Opt-out
 
 ```dart
