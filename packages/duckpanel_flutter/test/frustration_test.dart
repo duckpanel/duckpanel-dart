@@ -22,6 +22,10 @@ void main() {
     bool cancel = false,
   }) {
     testWidgets(name, (tester) async {
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(1600, 1200);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
       final dir = Directory.systemTemp.createTempSync();
       addTearDown(() => dir.deleteSync(recursive: true));
       Widget child = field
@@ -31,6 +35,13 @@ void main() {
               onPressed: () {},
               child: const Text('secret'),
             );
+      if (target != null) {
+        // Tap at (200, 450) in an 800 by 600 logical view.
+        child = Transform.translate(
+          offset: const Offset(-200, 150),
+          child: child,
+        );
+      }
       if (marked) child = DuckpanelNoFrustration(child: child);
       await tester.pumpWidget(
         MaterialApp(
@@ -60,12 +71,16 @@ void main() {
         ),
       );
       expect(router.debugGlobalRouteCount, before + (enabled ? 1 : 0));
+      if (target != null) client.screen('Pay');
       for (var i = 0; i < 5; i++) {
         if (i > 0) {
           now += 200;
           await tester.pump(const Duration(milliseconds: 200));
         }
-        final finger = await tester.startGesture(point);
+        final finger = await tester.startGesture(
+          point,
+          pointer: cancel ? i + 100 : null,
+        );
         if (multi) await tester.tapAt(point + const Offset(10, 0));
         if (drag) {
           await finger.moveBy(const Offset(30, 0));
@@ -73,6 +88,7 @@ void main() {
         }
         if (cancel) {
           await finger.cancel();
+          router.route(PointerUpEvent(pointer: i + 100, position: point));
         } else {
           await finger.up();
         }
@@ -89,6 +105,9 @@ void main() {
         expect(event['props'][r'$kind'], 'rage_click');
         expect(event['props'][r'$count'], 5);
         expect(event['props'][r'$target'], target);
+        expect(event['props'][r'$x'], 250);
+        expect(event['props'][r'$y'], 750);
+        expect(event['props'][r'$screen_name'], 'Pay');
         expect(event.toString(), isNot(contains('secret')));
         if (!target.contains('#')) {
           expect(event.toString(), isNot(contains(key)));
@@ -108,6 +127,6 @@ void main() {
   burst('excluded subtree', marked: true);
   burst('two fingers', multi: true);
   burst('drag back to origin', drag: true);
-  burst('cancel', cancel: true);
+  burst('cancel followed by stray up', cancel: true);
   burst('disabled', enabled: false);
 }
