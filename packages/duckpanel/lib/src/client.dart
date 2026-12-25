@@ -232,12 +232,16 @@ class DuckpanelClient {
 
   Json _callerProperties(Object? properties) {
     final props = jsonDecode(jsonEncode(properties)) as Json;
+    _removeReserved(props);
+    return props;
+  }
+
+  void _removeReserved(Json props) {
     final count = props.length;
     props.removeWhere((key, _) => reservedProperties.contains(key));
     if (props.length != count) {
       _log('duckpanel: reserved properties ignored');
     }
-    return props;
   }
 
   void register(Object? properties) {
@@ -517,6 +521,13 @@ class DuckpanelClient {
     }
   }
 
+  Json get _releaseProperties => {
+    r'$release': ?_options.release,
+    r'$update_id': ?_options.updateId,
+    if (_options.environment != 'production')
+      r'$environment': _options.environment,
+  };
+
   void _queuePerformance(
     String event,
     Json fields, {
@@ -540,6 +551,7 @@ class DuckpanelClient {
       ])
         key: ?(_options.platformProperties[key] ?? _auto[key]),
       r'$app_version': ?_options.appVersion,
+      ..._releaseProperties,
       r'$session_id': ?session,
       if (session != null && session != _markedSession) r'$session_start': true,
       ...caller,
@@ -589,7 +601,9 @@ class DuckpanelClient {
       final hook = _options.beforeSend;
       final edited = hook == null ? report : hook(report);
       if (edited == null || _inactive) return;
-      _enqueue(r'$error', normalizeReport(edited), null, isError: true);
+      final cleaned = Map<String, dynamic>.of(edited);
+      _removeReserved(cleaned);
+      _enqueue(r'$error', normalizeReport(cleaned), null, isError: true);
     } catch (_) {
       _log('duckpanel: invalid error report, ignored');
     }
@@ -608,6 +622,7 @@ class DuckpanelClient {
       ..._auto,
       ..._options.platformProperties,
       r'$app_version': ?_options.appVersion,
+      if (!isError) ..._releaseProperties,
       r'$session_id': session,
       if (session != _markedSession) r'$session_start': true,
     };

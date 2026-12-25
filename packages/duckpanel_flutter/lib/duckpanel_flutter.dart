@@ -21,6 +21,11 @@ abstract final class DuckpanelFlutter {
     final directory = kIsWeb
         ? null
         : options.storageDirectory ?? await getApplicationSupportDirectory();
+    final info = options.appVersion == null || options.release == null
+        ? await _packageInfo()
+        : null;
+    final version = info?.version ?? '';
+    final build = info?.buildNumber ?? '';
     final client = Duckpanel.init(
       key,
       DuckpanelOptions(
@@ -31,9 +36,13 @@ abstract final class DuckpanelFlutter {
         environment:
             options.explicitEnvironment ??
             (kDebugMode ? 'development' : 'production'),
-        appVersion: options.appVersion ?? await _version(),
+        appVersion: options.appVersion ?? (version.isEmpty ? null : version),
         platformProperties: await _properties(),
-        release: options.release,
+        release:
+            options.release ??
+            (version.isNotEmpty && build.isNotEmpty
+                ? '$version ($build)'
+                : null),
         debugId: options.debugId,
         updateId: options.updateId,
         beforeSend: options.beforeSend,
@@ -107,10 +116,9 @@ void _installErrorHandlers(DuckpanelClient client) {
   });
 }
 
-Future<String?> _version() async {
+Future<PackageInfo?> _packageInfo() async {
   try {
-    final version = (await PackageInfo.fromPlatform()).version;
-    return version.isEmpty ? null : version;
+    return await PackageInfo.fromPlatform();
   } on Exception {
     return null;
   }

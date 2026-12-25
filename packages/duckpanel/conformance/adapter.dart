@@ -22,6 +22,7 @@ Future<void> main() async {
           'instances',
           'await_flush',
           'session_start',
+          'release_on_events',
         ],
         'skips': {
           'C-PLAT-1': 'Device metadata requires the platform shell.',

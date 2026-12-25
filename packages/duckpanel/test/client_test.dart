@@ -88,6 +88,9 @@ void main() {
   });
   DuckpanelClient start({
     Map<String, dynamic>? Function(Map<String, dynamic>)? beforeSend,
+    String? environment,
+    String? release,
+    String? updateId,
     int at = 50,
     bool out = false,
     Object? ttl,
@@ -103,6 +106,9 @@ void main() {
         storageDirectory: dir,
         logger: warnings.add,
         beforeSend: beforeSend,
+        environment: environment,
+        release: release,
+        updateId: updateId,
         flushAt: at,
         optOutByDefault: out,
         ttl: ttl,
@@ -531,6 +537,62 @@ void main() {
     expect(warnings, [startsWith('duckpanel: ')]);
     expect(bodies.last['events'].single['event'], 'new');
   });
+  for (final environment in ['staging', 'production']) {
+    test(
+      'release fields on ordinary and performance events in $environment',
+      () async {
+        final c = start(environment: environment, release: 'r', updateId: 'u')
+          ..track('open')
+          ..identify('user')
+          ..time('load')
+          ..timeEnd('load')
+          ..recordFrame(16);
+        await c.background();
+        final events = bodies.single['events'] as List;
+        expect(events.map((e) => e['event']), [
+          'open',
+          r'$identify',
+          r'$timing',
+          r'$frame_stats',
+        ]);
+        for (final event in events) {
+          final props = event['props'] as Map;
+          expect(props[r'$release'], 'r');
+          expect(props[r'$update_id'], 'u');
+          if (environment == 'production') {
+            expect(props, isNot(contains(r'$environment')));
+          } else {
+            expect(props[r'$environment'], environment);
+          }
+        }
+      },
+    );
+  }
+
+  test(
+    'beforeSend can scrub release but cannot change the session mark',
+    () async {
+      final c =
+          start(
+              release: 'r',
+              beforeSend: (report) => report
+                ..remove(r'$release')
+                ..[r'$session_start'] = false,
+            )
+            ..captureError('first', StackTrace.current)
+            ..track('next', properties: {r'$release': 'caller'});
+      await c.flush();
+      final events = bodies.single['events'] as List;
+      expect(events.first['event'], r'$error');
+      expect(events.first['props'][r'$session_start'], true);
+      expect(events.first['props'][r'$environment'], 'production');
+      expect(events.first['props'], isNot(contains(r'$release')));
+      expect(events.last['props'], isNot(contains(r'$session_start')));
+      expect(events.last['props'][r'$release'], 'caller');
+      expect(warnings, contains('duckpanel: reserved properties ignored'));
+    },
+  );
+
   test('refused events leave the session mark for the next event', () async {
     final c = start(beforeSend: (_) => null)
       ..track('')

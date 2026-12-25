@@ -14,7 +14,12 @@ void main() {
   final messenger = binding.defaultBinaryMessenger;
   tearDown(() => debugDefaultTargetPlatformOverride = null);
 
-  Future<Map> capture({String? version, String? environment}) async {
+  Future<Map> capture({
+    String? version,
+    String? environment,
+    String? release,
+    bool track = false,
+  }) async {
     final dir = Directory.current.createTempSync('.properties-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final client = await DuckpanelFlutter.init(
@@ -23,14 +28,46 @@ void main() {
         endpoint: 'http://127.0.0.1:0',
         storageDirectory: dir,
         appVersion: version,
+        release: release,
         environment: environment,
       ),
     );
     addTearDown(client.close);
-    client.captureError('error', StackTrace.current);
+    if (track) {
+      client.track('open');
+    } else {
+      client.captureError('error', StackTrace.current);
+    }
     final file = stateFile(dir);
     return pendingEvents(file)[0]['props'] as Map;
   }
+
+  test('tracked release uses package version and build', () async {
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dev.fluttercommunity.plus/package_info'),
+      (_) async => {'version': '3.2.1', 'buildNumber': '42'},
+    );
+    expect((await capture(track: true))[r'$release'], '3.2.1 (42)');
+  });
+
+  test('explicit release overrides package metadata', () async {
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dev.fluttercommunity.plus/package_info'),
+      (_) async => {'version': '3.2.1', 'buildNumber': '42'},
+    );
+    expect((await capture(track: true, release: 'r'))[r'$release'], 'r');
+  });
+
+  test('empty package build omits release', () async {
+    PackageInfo.setMockInitialValues(
+      appName: '',
+      packageName: '',
+      version: '3.2.1',
+      buildNumber: '',
+      buildSignature: '',
+    );
+    expect(await capture(track: true), isNot(contains(r'$release')));
+  });
 
   for (final target in [
     TargetPlatform.iOS,
