@@ -73,6 +73,30 @@ void main() {
       expect(failed(bad), isTrue);
     });
 
+    test('a gap at the 1,000 ms limit accepts either count', () {
+      // The app's clock saw 999.97 ms; the SDK's clock may see just over.
+      final taps = [
+        tap('pay', 0, 1000000),
+        tap('pay', 600, 1000600),
+        tap('pay', 1200, 1001200),
+        tap('pay', 2199.97, 1002200),
+      ];
+      for (final count in [3, 4]) {
+        final out = checkRage(
+          [...taps, rage(1002204, 'ElevatedButton#pay', count)],
+          'pay',
+          (t) => true,
+        );
+        expect(failed(out), isFalse, reason: out.join('\n'));
+      }
+      final five = checkRage(
+        [...taps, rage(1002204, 'ElevatedButton#pay', 5)],
+        'pay',
+        (t) => true,
+      );
+      expect(failed(five), isTrue);
+    });
+
     test('a tap beyond 30 px starts a new burst', () {
       final taps = [
         tap('pay', 0, 1, x: 100),
@@ -100,6 +124,20 @@ void main() {
         ),
         isTrue,
       );
+    });
+
+    test('a rage click after slow single taps fails', () {
+      final slow = [
+        for (var i = 0; i < 3; i++)
+          tap('pay', 5000 + i * 1200.0, 1005000 + i * 1200),
+      ];
+      final events = [
+        ...fast('pay', 5),
+        rage(1002000, 'ElevatedButton#pay', 5),
+        ...slow,
+        rage(1008000, 'ElevatedButton#pay', 3),
+      ];
+      expect(failed(checkRage(events, 'pay', (t) => true)), isTrue);
     });
 
     test('the position must match the first tap in thousandths', () {

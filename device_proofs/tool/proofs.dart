@@ -45,18 +45,21 @@ List<int> burstSizes(List<Json> taps) => [
   for (final b in _bursts(taps)) b.length,
 ];
 
-/// Rage clicks sent between a burst's last tap and the next tap of any control.
+/// Rage clicks sent after a burst's second tap (its own can only come from the
+/// third on; the burst before it is sent at its first tap), up to and including
+/// the next tap of any control (a burst ended by a tap is sent at that tap).
 List<Json> _sentFor(List<Json> events, List<Json> burst) {
-  final from = burst.last['time'] as int;
+  final from = burst[burst.length >= 2 ? 1 : 0]['time'] as int;
+  final last = burst.last['time'] as int;
   final later = events
-      .where((e) => e['event'] == 'dp_tap' && (e['time'] as int) > from)
+      .where((e) => e['event'] == 'dp_tap' && (e['time'] as int) > last)
       .map((e) => e['time'] as int);
-  final until = later.isEmpty ? from + 10000 : later.reduce(min);
+  final until = later.isEmpty ? last + 10000 : later.reduce(min);
   return events
       .where(
         (e) =>
             e['event'] == r'$frustration' &&
-            (e['time'] as int) >= from &&
+            (e['time'] as int) > from &&
             (e['time'] as int) <= until,
       )
       .toList();
@@ -78,6 +81,15 @@ List<String> checkRage(
   );
   out.add(_line(rages.length == 1, '$control: one burst of 3 or more taps'));
   if (rages.length != 1) return out;
+  final stray = [
+    for (final b in bursts.where((b) => b.length < 3)) ..._sentFor(events, b),
+  ];
+  out.add(
+    _line(
+      stray.isEmpty,
+      '$control: none after bursts of 1–2 taps (got ${stray.length})',
+    ),
+  );
   final burst = rages.single;
   final sent = _sentFor(events, burst);
   out.add(
@@ -97,11 +109,26 @@ List<String> checkRage(
   out.add(
     _line(target('${p[r'$target']}'), '$control: \$target ${p[r'$target']}'),
   );
-  final count = min(50, burst.length);
+  // Two clocks read microseconds apart can disagree on a gap at the limit, so
+  // the SDK may have ended the burst there.
+  final counts = {min(50, burst.length)};
+  for (var i = 1; i < burst.length; i++) {
+    final gap =
+        (_props(burst[i])['t'] as num) - (_props(burst[i - 1])['t'] as num);
+    if (gap >= 998) {
+      out.add(
+        'INFO $control: gap ${gap.toStringAsFixed(2)} ms at the 1,000 ms limit',
+      );
+      for (final n in [i, burst.length - i]) {
+        if (n >= 3) counts.add(min(50, n));
+      }
+    }
+  }
   out.add(
     _line(
-      p[r'$count'] == count,
-      '$control: \$count ${p[r'$count']} == $count taps in the burst',
+      counts.contains(p[r'$count']),
+      '$control: \$count ${p[r'$count']} in ${counts.toList()..sort()} '
+      '(taps in the burst by C-FRU-1)',
     ),
   );
   final x = _thousandths(first['x'] as num, first['w'] as num);

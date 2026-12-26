@@ -44,6 +44,8 @@ class ProofApp extends StatelessWidget {
       onPointerUp: _up,
       child: MaterialApp(
         home: Scaffold(
+          // Keep controls in place when the keyboard opens.
+          resizeToAvoidBottomInset: false,
           body: SafeArea(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
