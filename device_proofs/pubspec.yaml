@@ -1,0 +1,19 @@
+name: deviceproofs
+description: Fixture app for device proofs of duckpanel_flutter.
+publish_to: 'none'
+version: 1.0.0+1
+environment:
+  sdk: ^3.14.0
+dependencies:
+  duckpanel_flutter:
+    path: ../packages/duckpanel_flutter
+  flutter:
+    sdk: flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+dependency_overrides:
+  duckpanel:
+    path: ../packages/duckpanel
+flutter:
+  uses-material-design: true
