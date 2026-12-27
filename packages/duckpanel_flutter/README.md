@@ -106,7 +106,7 @@ the build name before the `+` and the build number after it. The flags
 
 Always give a build number. Without a `+` part or a `--build-number` flag,
 each platform supplies its own default. For `version: 1.0.0`,
-an Android build sent `1.0.0 (1)` and an iOS build sent `1.0.0 (1.0.0)`.
+an Android build sent `1.0.0 (1)` and an iOS simulator build sent `1.0.0 (1.0.0)`.
 
 If you pass `release` in `DuckpanelOptions`, the app sends that name instead.
 Register that same name.
@@ -140,7 +140,8 @@ The self-contained file needs no Node.
 will carry one file per platform (macOS Apple silicon and Intel, Linux x64
 and arm64 with glibc, Windows x64) and a `SHA256SUMS` file listing the
 checksums. Download the file for your platform and `SHA256SUMS`. Check the
-download with `shasum -a 256 --ignore-missing -c SHA256SUMS`, run
+download with `shasum -a 256 --ignore-missing -c SHA256SUMS`
+(on Linux, `sha256sum --ignore-missing -c SHA256SUMS`), run
 `chmod +x <file>` and put the file on your `PATH` as `duckpanel`.
 
 With Node 20 or newer, you can also run:

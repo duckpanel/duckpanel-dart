@@ -164,7 +164,6 @@ List<String> checkNoText(List<Json> events, String text) {
   return [_line(hits == 0, 'no event contains "$text" ($hits do)')];
 }
 
-/// A report sent at the next launch describes the killed run (C-ERR-6).
 /// The name the build step registered is what the app sends as `$release`.
 List<String> checkRegistered(List<Json> events, List<String> registered) {
   if (registered.length != 1) {
@@ -181,6 +180,7 @@ List<String> checkRegistered(List<Json> events, List<String> registered) {
   ];
 }
 
+/// A report sent at the next launch describes the killed run (C-ERR-6).
 List<String> checkCrash(
   List<Json> events, {
   required String release1,

@@ -18,6 +18,7 @@ Future<void> main(List<String> args) async {
     if (args.length > 2 &&
         request.method == 'PUT' &&
         path.length == 3 &&
+        path[0] == 'v1' &&
         path[1] == 'releases') {
       File(
         args[2],
