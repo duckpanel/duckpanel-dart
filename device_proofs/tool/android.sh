@@ -5,6 +5,10 @@
 #   tool/android.sh crash      D4, D5: crash, kill, next launch (release builds 1 and 2),
 #                              plus release-mode targets without obfuscation
 #   tool/android.sh obfuscated D3: release-mode targets with --obfuscate
+#   tool/android.sh register <release> [flutter build args]
+#                              a release build registered with the command line:
+#                              the registered name is the $release the app sends.
+#                              DUCKPANEL is the duckpanel executable to run.
 #
 # Needs a booted emulator. Set ANDROID_SERIAL to choose it and ANDROID_ADB_SERVER_PORT
 # for a private adb server. Output goes to $OUT (default: a new temp directory).
@@ -14,7 +18,8 @@ cd "$(dirname "$0")/.."
 PORT=${PORT:-8792}
 OUT=${OUT:-$(mktemp -d)}
 APP=dev.duckpanel.deviceproofs
-ENDPOINT=http://10.0.2.2:$PORT
+# The app reaches the collector through `adb reverse`, so it only ever sends to loopback.
+ENDPOINT=http://127.0.0.1:$PORT
 adb=${ADB:-adb}
 COLLECTOR=
 
@@ -27,9 +32,10 @@ tool() { dart --packages="$OUT/no-packages.json" "tool/$@"; }
 
 collector_start() {
   : > "$OUT/$1.jsonl"
+  : > "$OUT/$1-releases.txt"
   # Not through tool(): $! must be the collector itself so it can be stopped.
   dart --packages="$OUT/no-packages.json" tool/collector.dart "$PORT" "$OUT/$1.jsonl" \
-    > "$OUT/$1-collector.log" 2>&1 &
+    "$OUT/$1-releases.txt" > "$OUT/$1-collector.log" 2>&1 &
   COLLECTOR=$!
   until grep -q listening "$OUT/$1-collector.log"; do
     kill -0 "$COLLECTOR" 2> /dev/null || { cat "$OUT/$1-collector.log"; exit 1; }
@@ -65,6 +71,7 @@ build() { # mode build-number extra-args...
 }
 
 launch() {
+  $adb reverse "tcp:$PORT" "tcp:$PORT" > /dev/null
   $adb logcat -c
   $adb shell am start -W -n "$APP/.MainActivity" > /dev/null
   for _ in $(seq 1 60); do
@@ -153,8 +160,26 @@ case ${1:-} in
     tool check.dart "$OUT/obfuscated.jsonl" \
       rage pay obf:ElevatedButton#pay -- rage plain obf:OutlinedButton -- notext secret
     ;;
+  register)
+    : "${DUCKPANEL:?set DUCKPANEL to the duckpanel executable}"
+    release=${2:?give the release name to register}
+    shift 2
+    log "build release $*"
+    flutter build apk --release "--dart-define=ENDPOINT=$ENDPOINT" "$@" \
+      > "$OUT/build-register.log" 2>&1 || { tail -20 "$OUT/build-register.log"; exit 1; }
+    collector_start register
+    # The documented step, as a build script runs it after `flutter build`.
+    DUCKPANEL_UPLOAD_TOKEN=local-test DUCKPANEL_URL=http://127.0.0.1:$PORT \
+      "$DUCKPANEL" releases new "$release"
+    $adb uninstall "$APP" > /dev/null 2>&1 || true
+    $adb install build/app/outputs/flutter-apk/app-release.apk > /dev/null
+    launch
+    settle register
+    cat "$OUT/register-collector.log"
+    tool check.dart "$OUT/register.jsonl" registered "$OUT/register-releases.txt"
+    ;;
   *)
-    sed -n 2,11p "$0"
+    sed -n 2,15p "$0"
     exit 2
     ;;
 esac

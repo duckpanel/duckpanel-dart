@@ -13,8 +13,20 @@ late final DuckpanelClient client;
 final clock = Stopwatch()..start();
 final rects = <String, Rect>{};
 
+/// This app only ever sends to a collector on the machine it is tested from.
+bool isLoopback(String endpoint) => const {
+  '127.0.0.1',
+  'localhost',
+  '::1',
+}.contains(Uri.tryParse(endpoint)?.host);
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (!isLoopback(endpoint)) {
+    // ignore: avoid_print
+    print('DPREFUSED endpoint "$endpoint" is not loopback');
+    return;
+  }
   client = await DuckpanelFlutter.init(
     'device-proofs',
     const DuckpanelOptions(

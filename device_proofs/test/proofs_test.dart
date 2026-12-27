@@ -1,3 +1,4 @@
+import 'package:deviceproofs/main.dart' show isLoopback;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../tool/proofs.dart';
@@ -290,5 +291,61 @@ void main() {
       });
       expect(failed(checkAotFrames(withColumn)), isTrue);
     });
+  });
+
+  group('registered', () {
+    Map<String, dynamic> sent(String? release) => {
+      'event': 'app_open',
+      'time': 1,
+      'props': {r'$release': ?release},
+    };
+
+    test('the registered name on every event passes', () {
+      final out = checkRegistered(
+        [sent('1.4.0 (212)'), sent('1.4.0 (212)')],
+        ['1.4.0 (212)'],
+      );
+      expect(out, [
+        r'PASS registered "1.4.0 (212)" is the $release of all 2 events',
+      ]);
+    });
+
+    test('another name, or an event without one, fails', () {
+      expect(
+        failed(checkRegistered([sent('1.4.0 (1)')], ['1.4.0 (212)'])),
+        isTrue,
+      );
+      expect(
+        failed(
+          checkRegistered([sent('1.4.0 (212)'), sent(null)], ['1.4.0 (212)']),
+        ),
+        isTrue,
+      );
+    });
+
+    test('no events, no registration or two names fail', () {
+      expect(failed(checkRegistered([], ['1.4.0 (212)'])), isTrue);
+      expect(failed(checkRegistered([sent('1.4.0 (212)')], [])), isTrue);
+      expect(failed(checkRegistered([sent('a')], ['a', 'b'])), isTrue);
+    });
+  });
+
+  test('only a loopback endpoint is accepted', () {
+    for (final ok in [
+      'http://127.0.0.1:8792',
+      'http://localhost:8792/base',
+      'http://[::1]:8792',
+    ]) {
+      expect(isLoopback(ok), isTrue, reason: ok);
+    }
+    for (final bad in [
+      '',
+      'https://ingest.duckpanel.io',
+      'http://10.0.2.2:8792',
+      'http://127.0.0.1.example.com',
+      'not a url',
+    ]) {
+      expect(isLoopback(bad), isFalse, reason: bad);
+    }
   });
 }

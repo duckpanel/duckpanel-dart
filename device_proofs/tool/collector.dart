@@ -1,5 +1,7 @@
 // Receives SDK batches on 127.0.0.1 and appends each event as a JSON line.
-// Usage: dart run tool/collector.dart <port> <events.jsonl>
+// With a third argument it also answers `PUT /v1/releases/<name>` and appends
+// each registered name to that file.
+// Usage: dart run tool/collector.dart <port> <events.jsonl> [<releases.txt>]
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,6 +14,19 @@ Future<void> main(List<String> args) async {
   stdout.writeln('collector listening on ${server.port}');
   await for (final request in server) {
     final bytes = await request.fold<List<int>>([], (a, b) => a..addAll(b));
+    final path = request.uri.pathSegments;
+    if (args.length > 2 &&
+        request.method == 'PUT' &&
+        path.length == 3 &&
+        path[1] == 'releases') {
+      File(
+        args[2],
+      ).writeAsStringSync('${path[2]}\n', mode: FileMode.append, flush: true);
+      stdout.writeln('PUT ${request.uri.path} ${utf8.decode(bytes)} -> 201');
+      request.response.statusCode = 201;
+      await request.response.close();
+      continue;
+    }
     try {
       final raw = bytes.length > 1 && bytes[0] == 0x1f && bytes[1] == 0x8b
           ? gzip.decode(bytes)

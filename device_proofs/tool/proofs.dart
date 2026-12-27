@@ -165,6 +165,22 @@ List<String> checkNoText(List<Json> events, String text) {
 }
 
 /// A report sent at the next launch describes the killed run (C-ERR-6).
+/// The name the build step registered is what the app sends as `$release`.
+List<String> checkRegistered(List<Json> events, List<String> registered) {
+  if (registered.length != 1) {
+    return ['FAIL expected one registered release, got $registered'];
+  }
+  final name = registered.single;
+  final sent = {for (final e in events) _props(e)[r'$release']};
+  return [
+    _line(
+      sent.length == 1 && sent.single == name,
+      'registered "$name" is the \$release of all ${events.length} events'
+      '${sent.length == 1 && sent.single == name ? '' : ', sent $sent'}',
+    ),
+  ];
+}
+
 List<String> checkCrash(
   List<Json> events, {
   required String release1,

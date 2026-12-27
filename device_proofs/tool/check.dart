@@ -4,6 +4,7 @@
 //   notext <text>               no event contains <text>
 //   crash <release1> <release2> reports from the killed run carry that run
 //   aot                         release frames: a line, no column
+//   registered <releases.txt>   the one registered name is every event's $release
 import 'dart:convert';
 import 'dart:io';
 
@@ -39,6 +40,10 @@ void main(List<String> args) {
         release2: r2,
       ),
       ['aot'] => checkAotFrames(events),
+      ['registered', final file] => checkRegistered(
+        events,
+        File(file).readAsLinesSync(),
+      ),
       _ => ['FAIL unknown check $c'],
     });
   }

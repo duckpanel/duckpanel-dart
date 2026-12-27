@@ -4,6 +4,10 @@
 #
 #   tool/ios.sh debug   D1, D2: rage clicks and skipped controls
 #   tool/ios.sh crash   D4: crash, SIGKILL once the report is saved, next launch
+#   tool/ios.sh register <release> [flutter build args]
+#                       a build registered with the command line: the registered
+#                       name is the $release the app sends. DUCKPANEL is the
+#                       duckpanel executable to run.
 #
 # Needs a booted simulator: SIM=<udid>. Xcode must be selected (DEVELOPER_DIR
 # works). Output goes to $OUT (default: a new temp directory).
@@ -25,9 +29,10 @@ tool() { dart --packages="$OUT/no-packages.json" "tool/$@"; }
 
 collector_start() {
   : > "$OUT/$1.jsonl"
+  : > "$OUT/$1-releases.txt"
   # Not through tool(): $! must be the collector itself so it can be stopped.
   dart --packages="$OUT/no-packages.json" tool/collector.dart "$PORT" "$OUT/$1.jsonl" \
-    > "$OUT/$1-collector.log" 2>&1 &
+    "$OUT/$1-releases.txt" > "$OUT/$1-collector.log" 2>&1 &
   COLLECTOR=$!
   until grep -q listening "$OUT/$1-collector.log"; do
     kill -0 "$COLLECTOR" 2> /dev/null || { cat "$OUT/$1-collector.log"; exit 1; }
@@ -113,8 +118,30 @@ case ${1:-} in
       crash '1.0.0 (1)' '1.0.0 (2)' -- \
       rage pay 'ElevatedButton#pay' -- rage plain OutlinedButton -- notext secret
     ;;
+  register)
+    : "${DUCKPANEL:?set DUCKPANEL to the duckpanel executable}"
+    release=${2:?give the release name to register}
+    shift 2
+    log "build $*"
+    flutter build ios --simulator --debug "--dart-define=ENDPOINT=http://127.0.0.1:$PORT" "$@" \
+      > "$OUT/build-register.log" 2>&1 || { tail -20 "$OUT/build-register.log"; exit 1; }
+    collector_start register
+    # The documented step, as a build script runs it after `flutter build`.
+    DUCKPANEL_UPLOAD_TOKEN=local-test DUCKPANEL_URL=http://127.0.0.1:$PORT \
+      "$DUCKPANEL" releases new "$release"
+    xcrun simctl uninstall "$SIM" "$APP" || true
+    xcrun simctl install "$SIM" build/ios/iphonesimulator/Runner.app
+    xcrun simctl launch "$SIM" "$APP" > /dev/null
+    for _ in $(seq 1 60); do
+      [ -s "$OUT/register.jsonl" ] && break
+      sleep 2
+    done
+    settle register
+    cat "$OUT/register-collector.log"
+    tool check.dart "$OUT/register.jsonl" registered "$OUT/register-releases.txt"
+    ;;
   *)
-    sed -n 2,9p "$0"
+    sed -n 2,13p "$0"
     exit 2
     ;;
 esac
