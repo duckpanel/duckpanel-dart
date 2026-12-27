@@ -8,6 +8,7 @@
 - Refuse `$group_set` and `$frustration` in `track`. Both `track` and `register` drop `$session_start`, `$groups`, `$referrer_host` and `$utm_*` with a warning.
 - Add core rage click detection with `recordClick` and the `frustration` option.
 - Flutter defaults the release to `version (buildNumber)` and detects rage clicks automatically. Wrap excluded subtrees in `DuckpanelNoFrustration`.
+- Document registering a Flutter release with `duckpanel releases new` after `flutter build`.
 
 - Measure custom durations with `time` and `timeEnd`.
 - Set the current screen with `screen` and normalise paths with `routeName`.

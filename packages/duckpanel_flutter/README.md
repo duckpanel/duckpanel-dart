@@ -82,6 +82,77 @@ The default release is `version (buildNumber)` when both are available.
 Use `client.group('company', 'acme')` to attach a company to subsequent
 events through `$groups`. Call `client.group('company', null)` to forget it.
 
+## Registering a release
+
+Registering a release tells Duckpanel which commit a build came from and when
+it was released. You don't need to change the SDK. It already sends
+`version (buildNumber)` as the release.
+
+Flutter has no build hook, so add one line to your build script after
+`flutter build` using `duckpanel releases new "<build-name> (<build-number>)"`.
+
+```sh
+flutter build apk --release --build-name 1.4.0 --build-number 212
+DUCKPANEL_UPLOAD_TOKEN=dp_up_… duckpanel releases new "1.4.0 (212)"
+```
+
+Use the same line after `flutter build ipa` or `flutter build appbundle`.
+The release name must match what the app sends exactly, with one space before
+the opening parenthesis.
+
+Use the values the build used. In `pubspec.yaml`, `version: 1.4.0+212` gives
+the build name before the `+` and the build number after it. The flags
+`--build-name` and `--build-number` override those values.
+
+Always give a build number. Without a `+` part or a `--build-number` flag,
+each platform supplies its own default. For `version: 1.0.0`,
+an Android build sent `1.0.0 (1)` and an iOS build sent `1.0.0 (1.0.0)`.
+
+If you pass `release` in `DuckpanelOptions`, the app sends that name instead.
+Register that same name.
+
+Get an upload token from **Upload tokens** in the project's **Settings**.
+Keep `DUCKPANEL_UPLOAD_TOKEN` in your build secrets. Without it, the command
+prints one line, sends nothing and exits with code 0.
+
+The command uses the address from `--url`, then `DUCKPANEL_URL`, then
+`https://ingest.duckpanel.io`. If you self-host, set `DUCKPANEL_URL`.
+
+The command reads the commit, branch and repository from Git in the current
+folder, then from the CI environment. Use `--commit`, `--branch` and
+`--repository` to override them. The command leaves out unknown values.
+
+The exit codes are:
+
+- `0` when registration succeeds (prints `registered <release>`) or there's
+  no token.
+- `1` when registration fails. The command prints the reason.
+- `2` when the command can't start because the name is missing or an option
+  or address is invalid.
+
+Your build script decides whether a failed registration stops the build.
+Append `|| true` to carry on regardless. You can register the same name again.
+
+### Getting the command line
+
+The self-contained file needs no Node.
+[duckpanel-js releases](https://github.com/duckpanel/duckpanel-js/releases)
+will carry one file per platform (macOS Apple silicon and Intel, Linux x64
+and arm64 with glibc, Windows x64) and a `SHA256SUMS` file listing the
+checksums. Download the file for your platform and `SHA256SUMS`. Check the
+download with `shasum -a 256 --ignore-missing -c SHA256SUMS`, run
+`chmod +x <file>` and put the file on your `PATH` as `duckpanel`.
+
+With Node 20 or newer, you can also run:
+
+```sh
+npx duckpanel releases new "1.4.0 (212)"
+```
+
+Both have the same commands, options and exit codes. See the
+[command line README](https://github.com/duckpanel/duckpanel-js/tree/main/packages/cli)
+for details.
+
 ## Rage clicks
 
 Three or more single-pointer taps within 30 logical pixels of the first,

@@ -5,6 +5,8 @@
 For Flutter apps, run `flutter pub add duckpanel_flutter` and `flutter pub add duckpanel`,
 then follow the [Flutter setup guide](packages/duckpanel_flutter/README.md)
 for initialization, lifecycle handling and automatic error capture.
+To link a build to its commit, see
+[Registering a release](packages/duckpanel_flutter/README.md#registering-a-release).
 For Flutter web, use `@duckpanel/web`.
 
 ### Dart
