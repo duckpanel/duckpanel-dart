@@ -9,6 +9,7 @@
 - Add core rage click detection with `recordClick` and the `frustration` option.
 - Flutter defaults the release to `version (buildNumber)` and detects rage clicks automatically. Wrap excluded subtrees in `DuckpanelNoFrustration`.
 - Document registering a Flutter release with `duckpanel releases new` after `flutter build`.
+- Document what `duckpanel releases new` sends about commits and how to disable the upload with `DUCKPANEL_UPLOAD_COMMITS=false`.
 
 ## 0.1.0 (2026-12-21)
 

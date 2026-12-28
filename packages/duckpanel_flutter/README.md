@@ -122,6 +122,18 @@ The command reads the commit, branch and repository from Git in the current
 folder, then from the CI environment. Use `--commit`, `--branch` and
 `--repository` to override them. The command leaves out unknown values.
 
+With an upload token set and the project in Git, the command also sends the
+commits since the last registered release. It sends commit IDs, author names
+and email addresses, commit times, messages (up to 4,000 characters each)
+and the names of changed files. It never sends file contents or diffs.
+The server keeps only a hash of each email address. Set
+`DUCKPANEL_UPLOAD_COMMITS=false` to skip the commit list. If the command
+can't send the list, it prints
+`duckpanel releases new: commit list not sent (<reason>)`, still registers
+the release and exits with code 0. If CI fetches only the latest commit,
+the command sends only that commit. Fetch the full history to send every
+commit in the release (`fetch-depth: 0` in GitHub Actions).
+
 The exit codes are:
 
 - `0` when registration succeeds (prints `registered <release>`) or there's
