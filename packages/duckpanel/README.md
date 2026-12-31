@@ -1,5 +1,7 @@
 # Duckpanel for Dart
 
+The official Dart SDK for [duckpanel](https://duckpanel.io), simple and affordable product analytics.
+
 ## Quick start
 
 The core runs on Dart 3.8 or later with `dart:io`. It has no runtime package dependencies.

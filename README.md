@@ -1,5 +1,7 @@
 # Duckpanel for Dart and Flutter
 
+The official Dart and Flutter SDK for [duckpanel](https://duckpanel.io), simple and affordable product analytics.
+
 ## Quick start
 
 For Flutter apps, run `flutter pub add duckpanel_flutter` and `flutter pub add duckpanel`,

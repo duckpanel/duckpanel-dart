@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-31)
+
+Moves to duckpanel 0.2.0 and contract 1.3. Flutter now detects rage clicks automatically and defaults the release to `version (buildNumber)`, so events from existing apps start carrying a release. The details follow.
 
 - Mark each session’s first event with `$session_start`.
 - Include available `$release`, `$update_id` and non-production `$environment` on every event and the current `$screen_name` on ordinary events.

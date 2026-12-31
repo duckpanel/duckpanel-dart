@@ -1,8 +1,8 @@
 name: duckpanel_flutter
-version: 0.1.0
+version: 0.2.0
 description: Duckpanel analytics for Flutter mobile and desktop apps with lifecycle tracking and automatic error capture.
 repository: https://github.com/duckpanel/duckpanel-dart
-homepage: https://github.com/duckpanel/duckpanel-dart
+homepage: https://duckpanel.io
 topics:
   - analytics
   - error-reporting
@@ -17,7 +17,7 @@ environment:
   flutter: '>=3.50.0'
 dependencies:
   device_info_plus: ^13.3.0
-  duckpanel: ^0.1.0
+  duckpanel: ^0.2.0
   flutter:
     sdk: flutter
   package_info_plus: ^10.2.2

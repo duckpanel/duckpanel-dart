@@ -7,7 +7,7 @@ import 'package:test/test.dart';
 void main() {
   test('SDK identity', () {
     expect(sdkName, 'dart');
-    expect(sdkVersion, '0.1.0');
+    expect(sdkVersion, '0.2.0');
   });
 
   for (final package in ['duckpanel', 'duckpanel_flutter']) {

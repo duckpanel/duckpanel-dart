@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-31)
+
+This release moves the SDK to contract 1.3. You can time your own operations, name the current screen, attach accounts to events with groups, and have every event carry its release and environment. Rage clicks can be detected with `recordClick`, and reserved event and property names are now refused or dropped with a warning. The details follow.
 
 - Mark each session’s first event with `$session_start`.
 - Include available `$release`, `$update_id` and non-production `$environment` on every event and the current `$screen_name` on ordinary events.

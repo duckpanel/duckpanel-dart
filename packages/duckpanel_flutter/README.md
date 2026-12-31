@@ -1,5 +1,7 @@
 # Duckpanel for Flutter
 
+The official Flutter SDK for [duckpanel](https://duckpanel.io), simple and affordable product analytics.
+
 Use Flutter 3.50 or later with Dart 3.14 or later on Android, iOS, Linux,
 macOS or Windows. The core requires `dart:io`.
 
